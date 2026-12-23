@@ -1,6 +1,8 @@
 // Render stills on a real GPU and compare the shader with kerr.js.
-// Usage: node test/render.cjs [check] [rate] [smoke] [hero] [stills:0/3]. The parts
-// are independent, so CI runs them side by side. Run from the project root.
+// Usage: node test/render.cjs [check] [rate] [smoke] [hero] [stills:0/3] [hardware].
+// The parts are independent, so CI runs them side by side. On Windows it uses
+// the software adapter of CI runners unless `hardware` is given. Run from the
+// project root.
 const {chromium}=require('playwright-core');
 const fs=require('node:fs');
 const http=require('node:http');
@@ -84,8 +86,8 @@ async function main() {
   await new Promise(done=>server.listen(0,'127.0.0.1',done));
   const args=['--enable-gpu','--ignore-gpu-blocklist'];
   if (process.platform==='darwin') args.push('--use-angle=metal');
-  if (process.platform==='win32') args.push('--use-angle=d3d11-warp');
-  const browser=await chromium.launch({channel:'chrome',headless:false,args});
+  if (process.platform==='win32') args.push('--use-angle='+(has('hardware')?'d3d11':'d3d11-warp'));
+  const browser=await chromium.launch({channel:'chrome',headless:has('hardware'),args});
   try {
     const page=await browser.newPage({viewport:{width:900,height:600}});
     const problems=[];

@@ -392,10 +392,11 @@ const Optics = (() => {
     // Interleaved gradient noise, shifted by the golden ratio every frame.
     float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+frame*.61803399);
     // Images of the disk crowd together toward the critical curve and get
-    // thinner than a pixel. Average several rays there.
-    int rays=abs(margin())<1.1*pitch*station ? (quality>.5 ? 6 : 3) : 1;
+    // thinner than a pixel. The curve stands still on the screen while the gas
+    // moves, so these pixels are averaged over more frames instead.
+    float fringe=abs(margin())<1.1*pitch*station ? 1. : 0.;
     vec3 light=vec3(0.), direction=n;
-    float open=0., clear=0.;
+    float open=0., reached=0.;
     // Radius, light travel time and angular speed where the ray enters the
     // brightest layer of gas. The sample points are random, this surface is not.
     vec3 entry=vec3(0.), place=vec3(0.);
@@ -403,11 +404,6 @@ const Optics = (() => {
     float total=1.e-7, got=0., top=0.;
     float slab=3.4*HEIGHT;
     int cap=quality>.5 ? 26 : 13;
-    for (int ray=0;ray<rays;ray++) {
-    if (ray>0) {
-      launch(pixel+fract(vec2(.754878,.569840)*float(ray)+dither)-.5,angle);
-      dither=fract(dither+.61803399);
-    }
     float through=1.;
     for (int i=0;i<150;i++) {
       advance();
@@ -422,7 +418,7 @@ const Optics = (() => {
         else if (b.y<0.) hi=min(hi,b.x/(b.x-b.y));
         float face=n.z<0. ? -1. : 1.;
         float from=face*n.z-SKIN*u, to=face*n1.z-SKIN*max(u1,0.);
-        if (ray==0 && from>0. && to<=0.) {
+        if (from>0. && to<=0.) {
           if (got>top) {top=got; place=entry; heading=enter;}
           got=0.;
           float s=from/(from-to);
@@ -457,23 +453,23 @@ const Optics = (() => {
             through*=1.-g.a;
             float weight=k*luma(g.rgb);
             total+=weight;
-            if (ray==0) got+=weight;
+            got+=weight;
             if (through<.004) break;
           }
           if (through<.004) break;
         }
       }
-      if (u1<=0.) {direction=escape(); open+=through; break;}
+      if (u1>.22) reached=max(reached,through);
+      if (u1<=0.) {direction=escape(); open=through; break;}
       if (u1*outer>=.9995) break;
       accept();
     }
-    clear+=through;
-    }
-    light/=float(rays); open/=float(rays); clear/=float(rays);
+    // Gas in front of the hole hides the curve.
+    fringe*=step(.5,reached);
     // Screen derivatives must be taken in uniform control flow. They mean
     // nothing where a neighbor ended in the gas or in the hole.
     vec3 dx=dFdx(direction), dy=dFdy(direction);
-    float whole=open>.004 && rays==1 ? 1. : 0.;
+    float whole=open>.004 && fringe==0. ? 1. : 0.;
     bool even=whole>.5 && abs(dFdx(whole))+abs(dFdy(whole))<.5;
     if (open>.004) light+=open*heavens(direction,dx,dy,even);
 
@@ -490,9 +486,9 @@ const Optics = (() => {
     vec2 swept=dd>1.e-20 ? vec2(yy*dot(dx,e)-xy*dot(dy,e),xx*dot(dy,e)-xy*dot(dx,e))/dd : vec2(0.);
     vec2 shiftPixels=total>1.e-5 ? flowed : swept;
     float size=length(shiftPixels);
-    if (!(size<48.)) shiftPixels=vec2(0.);
+    if (!(size<48.) || fringe>0.) shiftPixels=vec2(0.);
     color=vec4(min(light,vec3(6.e4)),1.);
-    motion=vec4(shiftPixels/resolution,1.-clear,1.);
+    motion=vec4(shiftPixels/resolution,1.-through,fringe);
   }`;
 
   // Temporal reconstruction. Jittered samples accumulate on the output grid
@@ -536,7 +532,8 @@ const Optics = (() => {
       mean+=v; square+=v*v;
     }
     mean/=9.;
-    vec3 spread=sqrt(max(vec3(0.),square/9.-mean*mean))*clip+.002;
+    float fringe=texelFetch(vectors,base,0).w;
+    vec3 spread=sqrt(max(vec3(0.),square/9.-mean*mean))*clip*(1.+3.*fringe)+.002;
     // Undo changes of framing, which are exact maps of the image plane.
     vec2 at=(uv-.5-pan)*resolution;
     float turn=roll-roll0, c=cos(turn), s=sin(turn);
@@ -557,7 +554,7 @@ const Optics = (() => {
       float over=max(1.,max(abs(e.x),max(abs(e.y),abs(e.z))));
       if (over>1.) prior.rgb=expand(mean+(v-mean)/over);
     }
-    float trust=min(prior.a,cap);
+    float trust=min(prior.a,cap*(1.+4.*fringe));
     float all_=trust+weight;
     color=all_>1.e-5 ? vec4((prior.rgb*trust+sum)/all_,all_) : vec4(texelFetch(current,base,0).rgb,1.e-5);
   }`;
