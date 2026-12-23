@@ -7,14 +7,17 @@
   <meta name="description" content="Orbit a black hole, explore a relativistically lensed accretion disk, and photograph your own view in real time.">
   <title>HOLE — Black hole simulator</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
-  <link rel="preload" as="image" href="horizon.webp?v=2">
-  <link rel="stylesheet" href="style.css?v=2">
-  <script defer src="field.js?v=2"></script>
-  <script defer src="optics.js?v=3"></script>
-  <script defer src="renderer.js?v=3"></script>
-  <script defer src="software.js?v=2"></script>
-  <script defer src="sound.js?v=2"></script>
-  <script defer src="main.js?v=3"></script>
+  <link rel="preload" as="image" href="horizon.webp?v=4">
+  <link rel="stylesheet" href="style.css?v=4">
+  <script defer src="field.js?v=4"></script>
+  <script defer src="flow.js?v=4"></script>
+  <script defer src="kernel.js?v=4"></script>
+  <script defer src="portable.js?v=4"></script>
+  <script defer src="optics.js?v=4"></script>
+  <script defer src="renderer.js?v=4"></script>
+  <script defer src="software.js?v=4"></script>
+  <script defer src="sound.js?v=4"></script>
+  <script defer src="main.js?v=4"></script>
 </head>
 <body>
   <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -41,6 +44,7 @@
   </svg>
   <main aria-label="Black hole simulator">
     <canvas id="space" tabindex="0" aria-label="Black hole. Drag or use arrow keys to orbit. Shift-drag or use two fingers to pan. Scroll, pinch or use plus and minus to zoom. Click to toggle the controls."></canvas>
+    <div id="loading" role="status">Tracing light paths…</div>
     <div id="hud">
       <header>
         <h1 aria-label="Hole"><img src="mark.svg" alt="" width="50" height="43">HOLE</h1>
@@ -77,7 +81,7 @@
               <circle id="spot" cx="52" cy="22" r="3.1" fill="#ffcf91" stroke="none"/>
             </g>
           </svg>
-          <dl><dt>Elevation</dt><dd id="elevationValue">5.0°</dd><dt>Zoom</dt><dd id="zoomValue">1.00×</dd></dl>
+          <dl><dt>Elevation</dt><dd id="elevationValue">5.2°</dd><dt>Zoom</dt><dd id="zoomValue">1.00×</dd></dl>
         </div>
         <div id="controls" class="glass" role="group" aria-label="Simulation controls">
           <button class="round" id="motion" aria-label="Pause simulation" data-tip="Pause · Space"><svg><use href="#pause"/></svg></button>
@@ -113,6 +117,7 @@
             <button data-quality="high" aria-pressed="false">High</button>
           </div>
         </div>
+        <p id="stats" class="scale-note">Preparing light paths…</p>
         <div class="panel-foot">
           <button id="hide"><svg><use href="#hide"/></svg>Hide controls</button>
           <button id="defaults">Reset all</button>

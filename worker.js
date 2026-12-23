@@ -1,30 +1,22 @@
 'use strict';
 
-// The visible canvas stays on the main thread. Only completed frames
-// cross this boundary, so a slow shader never queues a history of drags.
-importScripts('field.js?v=2', 'optics.js?v=3', 'renderer.js?v=3');
-const surface = new OffscreenCanvas(1, 1);
-let renderer;
-surface.addEventListener('webglcontextlost', () => postMessage({type:'fallback'}));
+importScripts('field.js?v=4', 'flow.js?v=4', 'kernel.js?v=4');
 
-self.onmessage = async ({data}) => {
-  try {
-    if (data.type === 'init') {
-      renderer = makeRenderer(surface, data.field);
-      if (!renderer) return postMessage({type:'fallback'});
-      postMessage({type:'ready', software:renderer.software, max:renderer.max});
-      return;
-    }
-    renderer.draw(data.w, data.h, data.scene);
-    if (data.type === 'photo') {
-      const blob = await surface.convertToBlob({type:'image/png'});
-      postMessage({type:'photo', blob});
-    } else {
-      const frame = surface.transferToImageBitmap();
-      postMessage({type:'frame', frame}, [frame]);
-    }
-  } catch (error) {
-    if (data.type === 'photo') postMessage({type:'photo', blob:null});
-    else postMessage({type:'fallback', reason:String(error)});
+let raster;
+self.onmessage = ({data}) => {
+  const {type,w,h,scene,light,buffer} = data;
+  if(type==='prepare'){
+    const field=Field.trace(), gas=Flow.make();
+    const maps=data.portable ? Kernel.prepare(field,gas) : null;
+    const transfer=new Set([...Object.values(field),gas,...Object.values(maps || {})].map(a=>a.buffer));
+    postMessage({field,gas,maps},[...transfer]);
+    return;
   }
+  if(type==='init'){
+    raster=Kernel.raster(data.code,data.maps,data.first,data.step);
+    postMessage('ready');
+    return;
+  }
+  const result=type==='shade' ? raster.shade(w,h,scene,buffer).buf : raster.finish(w,h,light,buffer);
+  postMessage(result,[result]);
 };

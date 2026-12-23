@@ -6,8 +6,8 @@
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const rad = Math.PI / 180;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const origin = {elevation:5, bearing:0, roll:5.2, zoom:1, panX:0, panY:0};
-  const lighting = {disk:1, bloom:1, temperature:4800, starlight:1, exposure:1};
+  const origin = {elevation:5.15, bearing:0, roll:3.4, zoom:1, panX:0, panY:0};
+  const lighting = {disk:1, bloom:1, temperature:4950, starlight:1, exposure:1};
   const lens = {...origin}, target = {...origin}, light = {...lighting};
   const views = {
     orbit:'Free orbit', drag:'Pan', auto:'Auto orbit', fly:'Flyby', edge:'Edge-on', pole:'Polar view'
@@ -25,11 +25,12 @@
     ]
   };
   let canvas = $('space'), renderer, mode = 'orbit', speed = 1;
-  let running = !reduced, time = 51, flight = 0, quality = 'auto', page = 'light';
+  let running = !reduced, time = 66, flight = 0, quality = 'auto', page = 'light';
   let field, probing = false, probeX = .5, probeY = .20;
   let opened, timer, raf = 0, last = 0, dirty = true, capturing = false;
-  let scale = 1, frameCost = 17, samples = 0;
-  let slowFrames = 0, overloaded = false;
+  let gas, busy = false, touched = false, fps = 0, samples = 0, epoch = 0;
+  let exposureTime = 1/60;
+  let viewStart = {...origin};
   const pointers = new Map();
 
   function notify(message, duration = 2200) {
@@ -57,8 +58,11 @@
     if (reset) Object.assign(target, origin);
     if (view === 'edge') Object.assign(target, origin, {elevation:0, roll:0, zoom:1.11});
     if (view === 'pole') Object.assign(target, origin, {elevation:89.9, roll:0, zoom:.62});
-    if (view === 'fly') {
+    if (view === 'auto' || view === 'fly') {
       flight = 0;
+      viewStart = {...lens};
+    }
+    if (view === 'fly') {
       target.panX = target.panY = 0;
     }
     if (view === 'drag' || view === 'orbit' && !reset) Object.assign(target,lens);
@@ -191,10 +195,6 @@
   };
   function setQuality(value) {
     quality = value;
-    scale = 1;
-    samples = slowFrames = 0;
-    overloaded = false;
-    frameCost = 17;
     for (const item of all('[data-quality]')) item.setAttribute('aria-pressed', item.dataset.quality === value);
     request();
   }
@@ -254,25 +254,26 @@
   document.addEventListener('webkitfullscreenchange',updateFull);
 
   function getScene() {
-    return {...light, preview:0, t:time, zoom:lens.zoom, pan:[lens.panX,lens.panY], elevation:lens.elevation*rad,
-      bearing:lens.bearing*rad, roll:lens.roll*rad};
+    const shutter=running ? .5*speed*3600/Field.unitSeconds*exposureTime : 0;
+    return {...light,quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
+      pan:[lens.panX,lens.panY],elevation:lens.elevation*rad,bearing:lens.bearing*rad,roll:lens.roll*rad};
   }
-  function dimensions(photo, moving = false) {
-    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
-    const ratio = window.devicePixelRatio || 1;
-    let dpr = Math.min(1.65, ratio);
-    let pixels = 2400000;
-    if (quality === 'low') { dpr = 1; pixels = 660000; }
-    if (quality === 'high') { dpr = Math.max(1.35,ratio); pixels = 4800000; }
-    if (quality === 'auto' && (running || moving)) {
-      dpr *= scale;
-      if (renderer.software || overloaded) pixels = moving ? 118000 : overloaded ? 500000 : 720000;
-      else pixels *= scale * scale;
+  // The drawing buffer is independent of gestures, animation and load.
+  // High supersamples even on a 1x monitor. The area ceiling bounds VRAM.
+  function dimensions(photo) {
+    const w=Math.max(1,innerWidth), h=Math.max(1,innerHeight);
+    const ratio=Math.max(1,window.devicePixelRatio||1);
+    let dpr=quality==='high' ? Math.max(1.65,Math.min(3,ratio*1.2)) :
+      quality==='low' ? 1 : Math.min(ratio,2);
+    let pixels=8294400;
+    if (renderer.portable) {
+      pixels=quality==='high'||photo ? 4194304 : 2359296;
+      if (quality!=='high') dpr=Math.min(dpr,1.5);
     }
-    if (photo) { dpr = 3600 / Math.max(w,h); pixels = 8200000; }
-    if (renderer.cpu) pixels = Math.min(pixels, photo ? 2000000 : moving ? 85000 : 420000);
-    const s = Math.min(dpr, Math.sqrt(pixels / (w*h)), renderer.max / Math.max(w,h));
-    return [Math.max(1, Math.round(w*s)), Math.max(1, Math.round(h*s))];
+    if (renderer.cpu) pixels=photo ? 2359296 : 1440000;
+    if (photo) dpr=3840/Math.max(w,h);
+    const scale=Math.min(dpr,Math.sqrt(pixels/(w*h)),renderer.max/Math.max(w,h));
+    return [Math.max(16,Math.round(w*scale)),Math.max(16,Math.round(h*scale))];
   }
   $('capture').onclick = () => {
     if (!renderer || capturing) return;
@@ -293,11 +294,12 @@
       } else notify('Unable to save the photo');
       capturing = false;
       $('capture').disabled = false;
+      request();
     };
     try {
-      if (renderer.photo) renderer.photo(w,h,getScene(),save);
+      if (renderer.photo) renderer.photo(w,h,{...getScene(),quality:1,shutter:0},save);
       else {
-        renderer.draw(w,h,getScene());
+        renderer.draw(w,h,{...getScene(),quality:1,shutter:0});
         canvas.toBlob(save, 'image/png');
       }
     } catch {
@@ -309,7 +311,7 @@
   };
 
   function zoomBy(factor, x = innerWidth/2, y = innerHeight/2) {
-    if (mode === 'fly') takeCamera();
+    if (mode === 'fly' || mode === 'auto') takeCamera();
     const next = clamp(target.zoom * factor, .4, 3.6);
     // Keep the ray under the cursor stationary by moving the principal
     // point with the change in focal length, including during a pinch.
@@ -490,164 +492,160 @@
     Sound.distance(lens.zoom);
   }
 
+
   function request() {
-    dirty = true;
-    if (renderer && !raf && !document.hidden) raf = requestAnimationFrame(tick);
+    dirty=true;
+    schedule();
   }
-  function measureCost(ms) {
-    if (quality !== 'auto' || !running || capturing || document.hidden || ms <= 0) return;
-    slowFrames = ms > 105 ? slowFrames + 1 : 0;
-    if (slowFrames === 4) overloaded = true;
-    frameCost += (Math.min(ms,180)-frameCost)*.12;
-    if (++samples >= 45) {
-      if (frameCost > 29) scale = Math.max(.57,scale-.13);
-      else if (frameCost < 18) scale = Math.min(1,scale+.08);
-      if (frameCost < 35) overloaded = false;
-      samples = 0;
+  function schedule() {
+    if (renderer && !raf && !busy && !capturing && !document.hidden) raf=requestAnimationFrame(tick);
+  }
+  function report(now) {
+    const first=!canvas.classList.contains('ready');
+    if(first) {
+      canvas.classList.add('ready');
+      $('loading').hidden=true;
+    }
+    ++samples;
+    if(!running || first || !epoch || now-epoch>=800) {
+      if(!running) fps=0;
+      else if(epoch && !first) fps=samples*1000/(now-epoch);
+      epoch=running?now:0;
+      samples=0;
+      const driver=renderer.portable?'WebAssembly':renderer.cpu?'Canvas':'WebGL 2';
+      const pace=running ? fps ? Math.round(fps)+' fps' : 'Playing' : 'Paused';
+      $('stats').textContent=canvas.width+' × '+canvas.height+' · '+pace+' · '+driver;
+    }
+  }
+  function animate(dt) {
+    if(!running)return;
+    time+=dt*speed*3600/Field.unitSeconds;
+    flight+=dt;
+    if(mode==='auto') {
+      target.bearing+=dt*1.35;
+      target.elevation=clamp(viewStart.elevation+2.7*Math.sin(flight*.154),-89.9,89.9);
+      target.zoom=clamp(viewStart.zoom*(1+.085*Math.sin(.12*flight)),.4,3.6);
+      target.roll=clamp(viewStart.roll+1.85*Math.sin(.091*flight),-180,180);
+    }
+    if(mode==='fly') {
+      const a=flight*.098, blend=1-Math.exp(-.32*flight*flight);
+      target.bearing+=dt*(3.6+1.8*Math.sin(a));
+      target.elevation=viewStart.elevation*(1-blend)+(14+32*Math.sin(a))*blend;
+      target.roll=viewStart.roll*(1-blend)+(5+13*Math.sin(1.5*a))*blend;
+      target.zoom=viewStart.zoom*(1-blend)+(1.07+.4*Math.sin(2*a))*blend;
     }
   }
   function tick(now) {
-    raf = 0;
-    const elapsed = last ? now-last : 16.7;
-    last = now;
-    const dt = Math.min(.35,elapsed*.001);
-    if (running) {
-      time += Math.min(1,elapsed*.001)*speed*3600/Field.unitSeconds;
-      if (mode === 'auto') target.bearing += dt*speed*2.8;
-      if (mode === 'fly') {
-        flight += dt*speed*.103;
-        target.bearing += dt*speed*3.6;
-        target.elevation = 8 + Math.sin(flight)*28;
-        target.roll = 6 + Math.sin(flight*1.5)*14;
-        target.zoom = 1.05 + Math.sin(flight*2.0)*.44;
-      }
+    raf=0;
+    if(!renderer || busy || capturing || document.hidden)return;
+    if(renderer.pending?.()){schedule();return;}
+    const dt=last?Math.max(.0001,Math.min(.35,(now-last)*.001)):1/60;
+    last=now;
+    if(running)exposureTime+=(Math.min(.05,dt)-exposureTime)*.08;
+    animate(dt);
+    let moving=pointers.size>0;
+    const ease=reduced?1:1-Math.exp(-dt*(moving?31:10));
+    for(const key of Object.keys(lens)) {
+      const gap=target[key]-lens[key];
+      if(Math.abs(gap)>.0001){
+        lens[key]+=gap*ease;
+        moving=true;
+      } else lens[key]=target[key];
     }
-    let moving = pointers.size > 0;
-    const ease = reduced ? 1 : 1 - Math.exp(-dt*(moving ? 29 : 12));
-    for (const key of Object.keys(lens)) {
-      const gap = target[key] - lens[key];
-      if (Math.abs(gap) > .00015) {
-        lens[key] += gap*ease;
-        moving = true;
-      } else lens[key] = target[key];
-    }
-    if (dirty || moving || !running) updateReadout();
-    dirty = false;
-
-    // At most one frame in flight. Pointer input keeps updating the camera
-    // while the GPU works, so the next frame uses the most recent pose.
-    const pending = renderer.busy || (renderer.photo && capturing);
-    if (!pending) {
-      const scene = getScene();
-      const adaptive = quality === 'auto' && (overloaded || renderer.software);
-      if (moving && (adaptive || quality === 'low')) scene.preview = 1;
-      renderer.draw(...dimensions(false,moving),scene);
-      if (!renderer.threaded) {
-        canvas.classList.add('ready');
-        if (!moving) measureCost(elapsed);
-      }
-    }
-    if (running || moving || pending) raf = requestAnimationFrame(tick);
-    else last = 0;
+    if(dirty || moving || !running)updateReadout();
+    dirty=false;
+    const done=()=>{
+      busy=false;
+      if(!renderer || document.hidden)return;
+      const end=performance.now();
+      report(end);
+      if(running || moving || dirty){
+        // Start the next CPU job immediately when the preceding one
+        // spans more than a refresh interval. No queued stale gestures.
+        if(renderer.portable && end-now>=16 && !capturing)tick(end);
+        else schedule();
+      } else last=0;
+    };
+    try {
+      busy=true;
+      const job=renderer.draw(...dimensions(false),getScene());
+      if(job)job.then(done,fail);
+      else done();
+    } catch(e) { fail(e); }
   }
 
-  window.addEventListener('resize', () => { positionMenu(); request(); });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
+  window.addEventListener('resize',()=>{positionMenu();request();});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){
       cancelAnimationFrame(raf);
-      raf = last = 0;
+      raf=last=epoch=samples=0;
     } else request();
   });
-  // A separate offscreen surface allows a failed worker or unsupported
-  // graphics context to fall back without stranding the visible canvas.
-  function startWorker() {
-    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' ||
-        location.protocol === 'file:' || !OffscreenCanvas.prototype.transferToImageBitmap ||
-        !OffscreenCanvas.prototype.convertToBlob) return false;
-    let worker, targetCanvas, save, submitted, wasPreview;
-    try { worker = new Worker('worker.js?v=3'); }
-    catch { return false; }
-    function fallback() {
-      if (!worker) return;
-      worker.terminate();
-      worker = null;
-      if (save) save(null);
-      cancelAnimationFrame(raf);
-      raf = last = 0;
-      pointers.clear();
-      const replacement = canvas.cloneNode();
-      canvas.replaceWith(replacement);
-      canvas = replacement;
-      canvas.classList.remove('ready','drag','panning');
-      renderer = null;
-      direct();
-    }
-    worker.onerror = fallback;
-    worker.onmessage = ({data}) => {
-      if (!worker) return;
-      if (data.type === 'ready') {
-        targetCanvas = canvas.getContext('bitmaprenderer');
-        if (!targetCanvas) return fallback();
-        renderer = {
-          threaded:true, software:data.software, max:data.max, busy:false,
-          draw(w,h,scene) {
-            this.busy = true;
-            submitted = performance.now();
-            wasPreview = scene.preview;
-            worker.postMessage({type:'draw',w,h,scene});
-          },
-          photo(w,h,scene,callback) {
-            save = callback;
-            worker.postMessage({type:'photo',w,h,scene});
-          }
-        };
-        gestures();
-        updateMotion();
-      } else if (data.type === 'frame') {
-        const frame = data.frame;
-        if (canvas.width !== frame.width) canvas.width = frame.width;
-        if (canvas.height !== frame.height) canvas.height = frame.height;
-        targetCanvas.transferFromImageBitmap(frame);
-        canvas.classList.add('ready');
-        renderer.busy = false;
-        if (!wasPreview) measureCost(performance.now()-submitted);
-      } else if (data.type === 'photo') {
-        save(data.blob);
-        save = null;
-        request();
-      } else fallback();
-    };
-    worker.postMessage({type:'init',field});
-    return true;
+  function replaceCanvas(){
+    pointers.clear();
+    const next=canvas.cloneNode();
+    canvas.replaceWith(next);
+    canvas=next;
+    canvas.classList.remove('ready','drag','panning');
   }
-  function initialize() {
-    field = Field.trace();
-    if (!startWorker()) direct();
+  function fail(error){
+    console.warn('Rendering fallback',error);
+    const software=renderer?.portable||renderer?.cpu;
+    renderer?.dispose?.();
+    cancelAnimationFrame(raf);
+    raf=last=epoch=samples=0;
+    busy=capturing=false;
+    $('capture').disabled=false;
+    renderer=null;
+    replaceCanvas();
+    if(software)compatibility();
+    else startPortable();
   }
-  function direct() {
-    try { renderer = makeRenderer(canvas,field); }
-    catch (error) { console.warn('Switching to software rendering',error); }
-    if (!renderer) {
-      const replacement = canvas.cloneNode();
-      canvas.replaceWith(replacement);
-      canvas = replacement;
-      renderer = softwareRenderer(canvas,field);
-      notify('Compatibility mode · WebGL 2 is unavailable',3500);
-    }
-    canvas.addEventListener('webglcontextlost', e => {
-      e.preventDefault();
-      cancelAnimationFrame(raf);
-      raf = 0;
-      canvas.classList.remove('ready');
-      renderer = null;
-      notify('Restoring graphics…');
-    });
-    canvas.addEventListener('webglcontextrestored', () => {
-      renderer = makeRenderer(canvas,field);
-      request();
-    });
+  function ready(){
     gestures();
+    if(running && !touched && !renderer.portable && !renderer.cpu)setView('auto');
     updateMotion();
   }
-  requestAnimationFrame(() => requestAnimationFrame(initialize));
+  function compatibility() {
+    renderer=softwareRenderer(canvas,field);
+    notify('Compatibility rendering · Limited detail',3500);
+    ready();
+  }
+  async function startPortable(maps){
+    try {
+      if(typeof Worker==='undefined'||typeof WebAssembly==='undefined'||location.protocol==='file:'){
+        compatibility();
+        return;
+      }
+      renderer=await makePortable(canvas,maps||Kernel.prepare(field,gas));
+    } catch(e){
+      console.warn('Portable renderer unavailable',e);
+      compatibility();
+      return;
+    }
+    ready();
+  }
+  async function initialize() {
+    const preference=new URLSearchParams(location.search).get('renderer');
+    const probe=document.createElement('canvas').getContext('webgl2',{powerPreference:'high-performance'});
+    const info=probe?.getExtension('WEBGL_debug_renderer_info');
+    const slow=info && /SwiftShader|llvmpipe|software|softpipe/i.test(probe.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    const portable=preference==='cpu'||!probe||probe.getParameter(probe.MAX_TEXTURE_SIZE)<Field.width||
+      (preference!=='webgl' && slow && location.protocol!=='file:');
+    probe?.getExtension('WEBGL_lose_context')?.loseContext();
+    let maps;
+    ({field,gas,maps}=await prepareScene(portable));
+    if(portable)return startPortable(maps);
+    try {
+      renderer=makeRenderer(canvas,field,gas);
+      if(!renderer)throw Error('No WebGL 2 context');
+    } catch(e) {fail(e);return;}
+    canvas.addEventListener('webglcontextlost',e=>{
+      e.preventDefault();
+      fail(Error('WebGL context lost'));
+    },{once:true});
+    ready();
+  }
+  for(const key of ['pointerdown','wheel','keydown'])window.addEventListener(key,()=>{touched=true;},{once:true});
+  requestAnimationFrame(initialize);
 })();
