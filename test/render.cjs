@@ -20,7 +20,7 @@ const server=http.createServer((req,res)=>{
 });
 const rad=Math.PI/180;
 const base={elevation:5.15*rad,bearing:0,roll:3.4*rad,zoom:1,pan:[0,0],spin:.5,distance:96,t:66,
-  disk:1,bloom:1,temperature:4500,starlight:1,exposure:1,quality:1};
+  disk:1,bloom:1,temperature:4100,starlight:1,exposure:1,quality:1};
 // `play` renders consecutive real-time frames. The rest converge at rest.
 const shots=[
   ['live',{},{play:30}],['default',{}],['edge',{elevation:0,roll:0,zoom:1.11}],['pole',{elevation:89.9*rad,roll:0,zoom:.62}],

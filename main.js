@@ -7,7 +7,7 @@
   const rad = Math.PI / 180;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const origin = {elevation:5.15, bearing:0, roll:3.4, zoom:1, panX:0, panY:0};
-  const lighting = {disk:1, bloom:1, temperature:4500, starlight:1, exposure:1};
+  const lighting = {disk:1, bloom:1, temperature:4100, starlight:1, exposure:1};
   // Spin is J/M² along the disk axis. Distance is in Schwarzschild radii.
   const nature = {spin:.5, distance:48};
   const lens = {...origin}, target = {...origin}, light = {...lighting}, hole = {...nature}, near = {...nature};
@@ -656,7 +656,9 @@
   function ready(){
     gestures();
     if(running && !touched && !fallback())setView('auto');
-    if(page==='hole')ranges();
+    // The simpler gas of the fallbacks has no hot interior to look into.
+    if(fallback() && light.temperature===lighting.temperature)light.temperature=lighting.temperature=4950;
+    if(page)ranges();
     updateMotion();
   }
   async function compatibility() {

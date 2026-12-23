@@ -351,9 +351,11 @@ const Optics = (() => {
       int level=max(0,int(ceil(reach)));
       float keep=smoothstep(0.,1.,float(level)-reach);
       float cells=float(textureSize(points,level).x);
-      float xx=dot(dx,dx),yy=dot(dy,dy),xy=dot(dx,dy);
-      float floorArea=sq(.10*pitch*pitch);
-      float det=max(xx*yy-xy*xy,floorArea);
+      // The pixel is an ellipse on the sky. Next to the Einstein ring it gets
+      // very thin. A star of finite size keeps the magnification bounded.
+      vec3 s=normalize(abs(d.z)<.7 ? vec3(-d.y,d.x,0.) : vec3(0.,-d.z,d.y)), t=cross(d,s);
+      vec2 a=vec2(dot(dx,s),dot(dy,s)), b=vec2(dot(dx,t),dot(dy,t));
+      float ss=dot(a,a)+sq(.07*pitch), tt=dot(b,b)+sq(.07*pitch), st=dot(a,b), det=ss*tt-st*st;
       float magnify=pitch*pitch/sqrt(det);
       vec2 o=(octahedron(d)*.5+.5)*cells;
       ivec2 base=ivec2(floor(o)), size=ivec2(int(cells));
@@ -368,9 +370,8 @@ const Optics = (() => {
         vec4 star=texelFetch(points,c,level);
         if (star.b==0.) continue;
         vec3 e=unfold((vec2(c)+star.rg)/cells*2.-1.)-d;
-        vec2 b=vec2(dot(dx,e),dot(dy,e));
-        vec2 z=vec2(yy*b.x-xy*b.y,xx*b.y-xy*b.x)/det;
-        float r2=dot(z,z);
+        float p=dot(e,s), v=dot(e,t);
+        float r2=(tt*p*p-2.*st*p*v+ss*v*v)/det;
         if (r2>7.) continue;
         float flux=exp2(1.993157-20.595976*star.b);
         if (keep<1. && any(notEqual(texelFetch(points,c>>1,level+1).ba,star.ba))) flux*=keep;
@@ -380,7 +381,7 @@ const Optics = (() => {
       }
       // 4044 zero-magnitude stars per steradian is white in the diffuse map.
       // Points get far more exposure than the clouds, like a sky seen by eye.
-      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*60.*1.6/(PI*pitch*pitch*4044.);
+      light+=stars*resolved*magnify*sq(sq(blue))*24.*1.6/(PI*pitch*pitch*4044.);
     }
     // Keep the sky neutral under the warm balance of the film.
     return light*starlight*sky*.014*vec3(.84,1.,1.16);
@@ -580,7 +581,8 @@ const Optics = (() => {
     vec3 c=textureLod(source,uv,0.).rgb, g=textureLod(glow,uv,0.).rgb;
     // Light scattered in the lens glows around the highlights. The faint
     // veil it leaves over the rest of the frame is dropped, so black is black.
-    c+=.10*bloom*smoothstep(.03,.42,luma(g))*g*vec3(1.45,1.,.66);
+    float veil=luma(g);
+    c+=.11*bloom*veil/((veil+.22)*(1.+.30*veil))*g*vec3(1.45,1.,.66);
     c*=exposure*(1.-.6*dot(uv-.5,uv-.5));
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     vec3 v=film(c);

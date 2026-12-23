@@ -215,7 +215,7 @@ function makeRenderer(canvas, changed = () => {}) {
     frame = (frame+1)%4096;
     const jitter = [halton(frame%64+1,2)-.5,halton(frame%64+1,3)-.5];
     pass('scene', scene, maps, {...s, jitter, frame, table, sky, drift, sweep:prior ? s.bearing-prior.bearing : 0,
-      gain:.46/Kerr.luminance(s.temperature*meter)});
+      gain:.42/(Kerr.luminance(s.temperature*meter)**.7*Kerr.luminance(s.temperature)**.3)});
     const [past, next] = history;
     pass('resolve', next, {current:scene.tex[0],vectors:scene.tex[1],past:past.tex[0]}, {
       resolution:[w,h], jitter, cap, clip:fixed ? 0 : 1.3, pan:s.pan, roll:s.roll, zoom:s.zoom,
