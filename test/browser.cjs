@@ -25,15 +25,15 @@ const server = http.createServer((req,res) => {
 // signals. This measures throughput, not physical monitor scan-out.
 function instrument() {
   const frames = window.samples = [];
-  const record = (surface,backend) => frames.push({
-    ms:performance.now(),backend,width:surface.width,height:surface.height
+  const record = (surface,backend,tick) => frames.push({
+    ms:performance.now(),tick,backend,width:surface.width,height:surface.height
   });
   const surface = CanvasRenderingContext2D.prototype;
   const put = surface.putImageData;
   surface.putImageData = function(...args) {
     const result = put.apply(this,args);
     if (this.canvas.isConnected) record(this.canvas,'Canvas2D');
-    return result;
+    return {...result,perSecond};
   };
   if (!window.WebGL2RenderingContext) return;
   const gl2 = WebGL2RenderingContext.prototype;
@@ -43,12 +43,12 @@ function instrument() {
     if (this.canvas.id !== 'space') return original;
     const sync = fence.apply(this,args);
     if (!sync) return original;
-    const poll = () => {
+    const poll = tick => {
       if (this.isContextLost()) return;
       const state = this.clientWaitSync(sync,0,0);
       if (state === this.TIMEOUT_EXPIRED) return requestAnimationFrame(poll);
       this.deleteSync(sync);
-      if (state !== this.WAIT_FAILED && this.canvas.isConnected) record(this.canvas,'WebGL2');
+      if (state !== this.WAIT_FAILED && this.canvas.isConnected) record(this.canvas,'WebGL2',tick);
     };
     requestAnimationFrame(poll);
     return original;
@@ -56,26 +56,40 @@ function instrument() {
 }
 
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
-async function sample(page,label,w,h,seconds=12) {
+async function sample(page,label,w,h,seconds=60) {
   await sleep(1700);
-  await page.evaluate(()=>{window.samples.length=0;});
-  await sleep(seconds*1000);
+  const start=await page.evaluate(()=>{
+    window.samples.length=0;
+    return performance.now();
+  });
+  await sleep(seconds*1000+250);
   const data = await page.evaluate(()=>({
     samples:window.samples,info:document.querySelector('#stats').textContent,
     elevation:document.querySelector('#elevationValue').textContent
   }));
+  data.start=start;
+  data.seconds=seconds;
+  data.samples=data.samples.filter(s=>s.ms>=start && s.ms<start+seconds*1000);
   fs.writeFileSync('results/'+label+'.json',JSON.stringify(data,null,2));
-  const times=data.samples.map(s=>s.ms);
+  // Two fences can signal on the same display tick. Count at most one
+  // delivery on that tick, and retain raw completions for comparison.
+  const times=data.samples.filter((s,i,a)=>s.tick===undefined || !i || a[i-1].tick!==s.tick).map(s=>s.ms);
   assert.ok(times.length>=3,label+' did not produce three complete frames');
   assert.ok(data.samples.every(s=>s.width===w && s.height===h),'Unexpected resolution change');
   const gaps=times.slice(1).map((ms,i)=>ms-times[i]).sort((a,b)=>a-b);
-  const fps=1000*(times.length-1)/(times.at(-1)-times[0]);
+  assert.equal(new Set(data.samples.map(s=>s.backend)).size,1,'Renderer changed during measurement');
+  const perSecond=Array(seconds).fill(0);
+  for(const t of times)perSecond[Math.floor((t-start)/1000)]++;
+  const fps=times.length/seconds;
+  const p99=gaps[Math.ceil(.99*gaps.length)-1];
   const p95=gaps[Math.ceil(.95*gaps.length)-1];
-  const result={label,backend:data.samples[0].backend,size:w+'x'+h,
+  const backend=data.info.split(' · ').at(-1);
+  const result={label,backend,size:w+'x'+h,seconds,completed:data.samples.length,
+    slowest_second:Math.min(...perSecond),fastest_second:Math.max(...perSecond),p99_ms:+p99.toFixed(1),
     frames:times.length, fps:+fps.toFixed(2), p95_ms:+p95.toFixed(1),display:data.info};
   console.log('MEASURE',JSON.stringify(result));
   await page.screenshot({path:'results/'+label+'.png'});
-  return result;
+  return {...result,perSecond};
 }
 
 async function main(){
@@ -110,8 +124,9 @@ async function main(){
     await page.locator('#view').click();
     await page.locator('#views [data-value="auto"]').click();
     const before=await page.locator('#elevationValue').textContent();
+    await page.waitForFunction(v=>document.querySelector('#elevationValue').textContent!==v,before);
     rows.push(await sample(page,'orbit',1920,1080));
-    assert.notEqual(await page.locator('#elevationValue').textContent(),before);
+    assert.equal(await page.locator('#view span').textContent(),'Auto orbit');
     await page.mouse.move(845,500);
     await page.mouse.down();
     await page.mouse.move(1035,564,{steps:12});
@@ -138,9 +153,9 @@ async function main(){
     fs.writeFileSync('results/summary.json',JSON.stringify({adapter,rows},null,2));
     if(process.env.GITHUB_STEP_SUMMARY) {
       const lines=['### Chrome measurements','',adapter.renderer||'See graphics.json for adapter details','',
-        '| View | Resolution | Path | Frames | FPS | 95th percentile interval |',
-        '|---|---|---|---:|---:|---:|',
-        ...rows.map(r=>['',r.label,r.size,r.backend,r.frames,r.fps,r.p95_ms+' ms',''].join('|')),
+        '| View | Resolution | Path | Seconds | Frames | FPS | Lowest 1 s | 95th percentile interval |',
+        '|---|---|---|---:|---:|---:|---:|---:|',
+        ...rows.map(r=>['',r.label,r.size,r.backend,r.seconds,r.frames,r.fps,r.slowest_second,r.p95_ms+' ms',''].join('|')),
         '', 'Interpolated display frames are excluded. The small shader test only checks execution.',''];
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,lines.join('\n'));
     }
