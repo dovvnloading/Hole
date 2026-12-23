@@ -59,4 +59,18 @@ The independent radial quadrature comparison uses 280 sample points. The largest
 
 The portable WebAssembly module is included. To rebuild it from the C source, run `tools/build.sh` with Zig 0.13.0 on the path. Serving over HTTP enables workers and WebAssembly.
 
-GitHub Pages serves the root of `gh-pages`. The release commit is shared with `main`. To publish a future tested commit from a local `main` branch, fast-forward the publishing branch with `git push origin main:gh-pages`.
+### Continuous verification
+
+[Verify optics](https://github.com/dovvnloading/Hole/actions/workflows/verify.yml) runs the numerical and animation tests and compiles the Lean project in a separate job. The audit matches the compiled theorems against the source and checks their axiom dependencies. It fails for a missing audit entry or any dependency outside `propext`, `Classical.choice` and `Quot.sound`.
+
+[Browser measurements](https://github.com/dovvnloading/Hole/actions/workflows/browser.yml) runs Chrome on macOS and Linux for app changes on `main`. Either workflow can also be run from the Actions tab. Both check out the repository at the run's commit. The browser job serves those files on the runner's loopback interface, so its results exclude GitHub Pages network latency.
+
+The [browser test](./test/browser.cjs) measures a fixed camera and Auto orbit separately at 1920 × 1080 with default settings. It exercises drag takeover, pan, zoom, pause and resume. When the app picks the software path, a second test exercises the shaders at 640 × 360. The small test establishes shader compatibility only.
+
+- On WebGL 2, the test polls a GPU fence once per browser animation tick. It counts at most one completed image per tick. On WebAssembly it counts new pixel buffers written to the connected canvases. Interpolated frames are excluded. Neither path measures physical screen scan-out.
+- Each 1080p window lasts 60 seconds after warmup. The summary includes the average rate, the lowest one-second count and the 95th percentile interval between observed frames. Long gaps cause visible stutter even when the average rate looks good.
+- Each run retains adapter details, screenshots and raw timing samples in the Actions artifacts for 14 days. Check the actual renderer before interpreting the numbers. A green check means the tests ran successfully. It does not certify a target frame rate or predict the performance of another machine.
+
+### Publishing
+
+GitHub Pages serves the root of `gh-pages`. Verification runs on `main` independently of the live site. To publish a future tested release, fast-forward `gh-pages` to the verified commit.
