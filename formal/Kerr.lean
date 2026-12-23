@@ -1,6 +1,7 @@
 import Schwarzschild
 import Mathlib.Analysis.ODE.Gronwall
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Analysis.SpecialFunctions.Sqrt
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Inverse
 import Mathlib.Tactic.LinearCombination
@@ -496,7 +497,7 @@ theorem horizon_factor {a : ℝ} (ha : a^2 ≤ 1) (r : ℝ) :
   have h := Real.sq_sqrt (sub_nonneg.mpr ha)
   rw [inner_root ha]
   unfold delta horizon
-  linear_combination -h
+  linear_combination h
 
 theorem exterior {a r : ℝ} (ha : a^2 ≤ 1) (hr : horizon a < r) : 0 < delta a r := by
   rw [horizon_factor ha]
@@ -568,10 +569,10 @@ speed `r²|w|` times the derivative of the closed form. -/
 theorem clock_rates {a l e r s w : ℝ} (h0 : r ≠ 0) (hD : delta a r ≠ 0)
     (h : w^2 = W a l e (1/r)) (hQ : 1+(a^2-a*l)*(1/r)^2+|w| ≠ 0) :
     -a + a*(r^2+a^2-a*l)/delta a r =
-      a*((e+(l-a)^2)/(1+(a^2-a*l)*(1/r)^2+|w|)*(1/r)^2-1) + r^2*|w|*(a/delta a r) ∧
+      a*((e+(l-a)^2)/(1+(a^2-a*l)*(1/r)^2+|w|)*(1/r)^2-1) + r^2*|w| * (a/delta a r) ∧
     (r^2+a^2)*(r^2+a^2-a*l)/delta a r + a*(l-a*s^2) =
       ((1+a^2*(1/r)^2)*((e+(l-a)^2)/(1+(a^2-a*l)*(1/r)^2+|w|)) + a*(l-a*s^2))
-        + r^2*|w|*((r^2+a^2)/delta a r) := by
+        + r^2*|w| * ((r^2+a^2)/delta a r) := by
   have hu : 1/r ≠ 0 := one_div_ne_zero h0
   have hd : 1-2*(1/r)+a^2*(1/r)^2 = delta a r/r^2 := by
     unfold delta
@@ -646,104 +647,110 @@ theorem mean_slope (a l e : ℝ) {v w : ℝ} (h : v < w) :
   rw [eq_div_iff (sub_pos.mpr h).ne'] at hd
   exact hd
 
+private theorem bend_signs {c1 k c3 s t : ℝ} (hk : 0 < k) (s0 : 0 < s) (st : s < t)
+    (bs : c1+s*(3*k+c3*s) < 0) (bt : 0 ≤ c1+t*(3*k+c3*t)) :
+    c1 < 0 ∧ 0 ≤ (3*k)^2-4*c1*c3 := by
+  have t0 : 0 < t := s0.trans st
+  have hc : c1 < 0 := by
+    by_contra! hn
+    have hA : 3*k+c3*s < 0 := by
+      by_contra! h
+      linarith [mul_nonneg s0.le h]
+    have h3 : c3 < 0 := by
+      by_contra! h
+      linarith [mul_nonneg h s0.le]
+    linarith [mul_pos (sub_pos.mpr st) (neg_pos.mpr hA),
+      mul_pos t0 (mul_pos (neg_pos.mpr h3) (sub_pos.mpr st))]
+  refine ⟨hc, ?_⟩
+  by_contra! hn
+  linarith [sq_nonneg (2*c1+3*k*t), mul_pos (neg_pos.mpr hn) (mul_pos t0 t0),
+    mul_nonneg (neg_pos.mpr hc).le bt]
+
+private theorem bend_left {k c3 v x : ℝ} (hk : 0 < k) (v0 : 0 < v) (vx : v < x)
+    (h : 0 ≤ 3*k+2*c3*x) : (v-x)*(3*k+c3*(v+x)) ≤ 0 := by
+  have hL : 0 ≤ 3*k+c3*(v+x) := by
+    rcases le_total 0 c3 with h3 | h3
+    · linarith [mul_nonneg h3 (add_pos v0 (v0.trans vx)).le]
+    · linarith [mul_nonneg (neg_nonneg.mpr h3) (sub_pos.mpr vx).le]
+  linarith [mul_nonneg (sub_pos.mpr vx).le hL]
+
+private theorem bend_right {k c3 v x t : ℝ} (hk : 0 < k) (x0 : 0 < x) (xv : x < v)
+    (vt : v < t) (h : (v-x)*(3*k+c3*(v+x)) < 0) : (t-x)*(3*k+c3*(t+x)) < 0 := by
+  have hA : 3*k+c3*(v+x) < 0 := by
+    by_contra! hn
+    linarith [mul_nonneg (sub_pos.mpr xv).le hn]
+  have h3 : c3 < 0 := by
+    by_contra! hn
+    linarith [mul_nonneg hn (add_pos (x0.trans xv) x0).le]
+  have hB : 3*k+c3*(t+x) < 0 := by
+    linarith [mul_pos (neg_pos.mpr h3) (sub_pos.mpr vt)]
+  linarith [mul_pos (sub_pos.mpr (xv.trans vt)) (neg_pos.mpr hB)]
+
+private theorem bend_form (a l e v : ℝ) :
+    bend a l e v = (a^2-(e+l^2)) + v*(3*(e+(l-a)^2) + (-2*a^2*e)*v) := by
+  unfold bend
+  ring
+
+private theorem potential_at_horizon {a l e : ℝ} (ha : a^2 ≤ 1) :
+    0 ≤ W a l e (1/horizon a) := by
+  have hp : 0 < horizon a := by unfold horizon; positivity
+  rw [potential_in_r hp.ne', horizon_factor ha, sub_self, zero_mul, zero_mul, sub_zero]
+  positivity
+
+private theorem rise (a l e : ℝ) {v w : ℝ} (h0 : 0 ≤ v) (h : v < w)
+    (hW : W a l e v < W a l e w) : ∃ s ∈ Set.Ioo v w, 0 < bend a l e s := by
+  obtain ⟨s, hs, ds⟩ := mean_slope a l e h
+  refine ⟨s, hs, ?_⟩
+  by_contra! hn
+  linarith [mul_nonneg (mul_nonneg (h0.trans hs.1.le) (neg_nonneg.mpr hn)) (sub_pos.mpr h).le]
+
+private theorem drop (a l e : ℝ) {v w : ℝ} (h0 : 0 ≤ v) (h : v < w)
+    (hW : W a l e w < W a l e v) : ∃ s ∈ Set.Ioo v w, bend a l e s < 0 := by
+  obtain ⟨s, hs, ds⟩ := mean_slope a l e h
+  refine ⟨s, hs, ?_⟩
+  by_contra! hn
+  linarith [mul_nonneg (mul_nonneg (h0.trans hs.1.le) hn) (sub_pos.mpr h).le]
+
+private theorem level (a l e : ℝ) {v w : ℝ} (h0 : 0 ≤ v) (h : v < w)
+    (hW : W a l e v ≤ W a l e w) : ∃ s ∈ Set.Ioo v w, 0 ≤ bend a l e s := by
+  obtain ⟨s, hs, ds⟩ := mean_slope a l e h
+  refine ⟨s, hs, ?_⟩
+  by_contra! hn
+  linarith [mul_pos (mul_pos (h0.trans_lt hs.1) (neg_pos.mpr hn)) (sub_pos.mpr h)]
+
 /-- A ray that turns around outside the horizon has a nonpositive margin. -/
 theorem turning_point {a l e u : ℝ} (ha : a^2 ≤ 1) (hk : 0 < e+(l-a)^2) (hu : 0 < u)
     (hh : u*horizon a < 1) (hw : W a l e u ≤ 0) :
     a^2-(e+l^2) < 0 ∧ 0 ≤ disc a l e ∧ margin a l e ≤ 0 := by
   have hp : 0 < horizon a := by unfold horizon; positivity
   have huh : u < 1/horizon a := (lt_div_iff₀ hp).mpr hh
-  have wh : 0 ≤ W a l e (1/horizon a) := by
-    rw [potential_in_r hp.ne', horizon_factor ha, sub_self, zero_mul, zero_mul, sub_zero]
-    positivity
   have w0 : W a l e 0 = 1 := by unfold W; ring
-  obtain ⟨s, hs, ds⟩ := mean_slope a l e hu
-  obtain ⟨t, ht, dt⟩ := mean_slope a l e huh
-  have s0 : 0 < s := hs.1
-  have t0 : 0 < t := hu.trans ht.1
-  have st : s < t := hs.2.trans ht.1
-  have bs : bend a l e s < 0 := by
-    by_contra! hn
-    have := mul_nonneg (mul_nonneg s0.le hn) hu.le
-    nlinarith
-  have bt : 0 ≤ bend a l e t := by
-    by_contra! hn
-    have := mul_pos (mul_pos t0 (neg_pos.mpr hn)) (sub_pos.mpr huh)
-    nlinarith
-  have hb : ∀ v, bend a l e v = (a^2-(e+l^2)) + v*(3*(e+(l-a)^2) + (-2*a^2*e)*v) := by
-    intro v
-    unfold bend
-    ring
-  have hdisc : disc a l e = (3*(e+(l-a)^2))^2 - 4*(a^2-(e+l^2))*(-2*a^2*e) := rfl
-  have hc : a^2-(e+l^2) < 0 := by
-    rw [hb] at bs bt
-    generalize a^2-(e+l^2) = c1 at *
-    generalize e+(l-a)^2 = k at *
-    generalize -2*a^2*e = c3 at *
-    by_contra! hn
-    have hA : 3*k+c3*s < 0 := by
-      by_contra! h
-      nlinarith [mul_nonneg s0.le h]
-    have h3 : c3 < 0 := by
-      by_contra! h
-      nlinarith [mul_nonneg h s0.le]
-    nlinarith [mul_pos (neg_pos.mpr h3) (sub_pos.mpr st),
-      mul_pos (sub_pos.mpr st) (neg_pos.mpr hA),
-      mul_pos t0 (mul_pos (neg_pos.mpr h3) (sub_pos.mpr st))]
-  have hdn : 0 ≤ disc a l e := by
-    rw [hb] at bt
-    rw [hdisc]
-    generalize a^2-(e+l^2) = c1 at *
-    generalize e+(l-a)^2 = k at *
-    generalize -2*a^2*e = c3 at *
-    by_contra! hn
-    nlinarith [sq_nonneg (2*c1+3*k*t), mul_pos (neg_pos.mpr hn) (mul_pos t0 t0),
-      mul_nonneg (neg_pos.mpr hc).le bt]
+  obtain ⟨s, hs, bs⟩ := drop a l e le_rfl hu (by rw [w0]; linarith)
+  obtain ⟨t, ht, bt⟩ := level a l e hu.le huh (hw.trans (potential_at_horizon ha))
+  rw [bend_form] at bs bt
+  obtain ⟨hc, hd⟩ := bend_signs hk hs.1 (hs.2.trans ht.1) bs bt
+  have hdn : 0 ≤ disc a l e := hd
   refine ⟨hc, hdn, ?_⟩
   obtain ⟨x0, xr, xs⟩ := fold_critical hc hk hdn
-  rw [margin_is_potential]
-  by_contra! hm
+  rw [bend_form] at xr
   have hfac : ∀ v, bend a l e v = (v-fold a l e)*(3*(e+(l-a)^2)
       + (-2*a^2*e)*(v+fold a l e)) := by
     intro v
-    rw [hb] at xr ⊢
+    rw [bend_form]
     linear_combination xr
-  generalize fold a l e = x at *
-  rcases lt_trichotomy u x with hux | hux | hux
-  · obtain ⟨v, hv, dv⟩ := mean_slope a l e hux
-    have v0 : 0 < v := hu.trans hv.1
-    have bv : 0 < bend a l e v := by
-      by_contra! hn
-      have := mul_nonneg (mul_nonneg v0.le (neg_nonneg.mpr hn)) (sub_pos.mpr hux).le
-      nlinarith
+  rw [margin_is_potential]
+  by_contra! hm
+  rcases lt_trichotomy u (fold a l e) with hux | hux | hux
+  · obtain ⟨v, hv, bv⟩ := rise a l e hu.le hux (by linarith)
     rw [hfac] at bv
-    generalize e+(l-a)^2 = k at *
-    generalize -2*a^2*e = c3 at *
-    have hL : 0 ≤ 3*k+c3*(v+x) := by
-      rcases le_total 0 c3 with h3 | h3
-      · nlinarith [mul_nonneg h3 (add_pos v0 x0).le]
-      · nlinarith [mul_nonneg (neg_nonneg.mpr h3) (sub_pos.mpr hv.2).le]
-    nlinarith [mul_nonneg (sub_pos.mpr hv.2).le hL]
-  · rw [hux] at hw
+    exact absurd bv (not_lt.mpr (bend_left hk (hu.trans hv.1) hv.2 xs))
+  · rw [← hux] at hm
     linarith
-  · obtain ⟨v, hv, dv⟩ := mean_slope a l e hux
-    have v0 : 0 < v := x0.trans hv.1
-    have bv : bend a l e v < 0 := by
-      by_contra! hn
-      have := mul_nonneg (mul_nonneg v0.le hn) (sub_pos.mpr hux).le
-      nlinarith
-    have vt : v < t := hv.2.trans ht.1
-    rw [hfac] at bv bt
-    generalize e+(l-a)^2 = k at *
-    generalize -2*a^2*e = c3 at *
-    have hA : 3*k+c3*(v+x) < 0 := by
-      by_contra! h
-      nlinarith [mul_nonneg (sub_pos.mpr hv.1).le h]
-    have h3 : c3 < 0 := by
-      by_contra! h
-      nlinarith [mul_nonneg h (add_pos v0 x0).le]
-    have hB : 3*k+c3*(t+x) < 0 := by
-      nlinarith [mul_pos (neg_pos.mpr h3) (sub_pos.mpr vt)]
-    nlinarith [mul_pos (sub_pos.mpr (hv.1.trans vt)) (neg_pos.mpr hB)]
+  · obtain ⟨v, hv, bv⟩ := drop a l e x0.le hux (by linarith)
+    rw [hfac] at bv
+    have h := bend_right hk x0 hv.1 (hv.2.trans ht.1) bv
+    rw [← bend_form, hfac] at bt
+    linarith
 
 /-- A positive margin means capture: the ray meets no turning point between
 infinity and the horizon. This holds for every spin and every ray. -/
@@ -936,6 +943,56 @@ theorem fall_curve (a E L r : ℝ) :
 /-- Zero at the innermost stable orbit, positive where orbits are stable. -/
 def marginal (a x : ℝ) : ℝ := x^4-6*x^2+8*a*x-3*a^2
 
+private theorem fall_scale {a E L n r : ℝ} (hn : n ≠ 0) :
+    fall a (E/n) (L/n) r =
+      ((E*(r^2+a^2)-a*L)^2 - delta a r*(r^2*n^2+(L-a*E)^2))/n^2 := by
+  unfold fall
+  field_simp <;> ring1
+
+private theorem fallSlope_scale {a E L n r : ℝ} (hn : n ≠ 0) :
+    fallSlope a (E/n) (L/n) r =
+      (4*r*E*(E*(r^2+a^2)-a*L) - (2*r-2)*(r^2*n^2+(L-a*E)^2) - 2*r*delta a r*n^2)/n^2 := by
+  unfold fallSlope
+  field_simp <;> ring1
+
+private theorem fallCurve_scale {a E L n r : ℝ} (hn : n ≠ 0) :
+    fallCurve a (E/n) (L/n) r =
+      (8*E^2*r^2 + 4*E*(E*(r^2+a^2)-a*L) - 2*(r^2*n^2+(L-a*E)^2) - 4*r*(2*r-2)*n^2
+        - 2*delta a r*n^2)/n^2 := by
+  unfold fallCurve
+  field_simp <;> ring1
+
+/-- With `y = 1/x` the three numerators are polynomials. -/
+private theorem orbit_zero {a x : ℝ} (hx : x ≠ 0) :
+    ((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a (x^2)*
+      ((x^2)^2*norm2 a x+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2) = 0 := by
+  have h1 : (1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)) =
+      x*(x^3-2*x+a)+a^2-a*x := by
+    field_simp <;> ring1
+  have h2 : x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3) = x-a := by
+    field_simp <;> ring1
+  have h3 : (x^2)^2*norm2 a x = x^4-3*x^2+2*a*x := by
+    unfold norm2
+    field_simp <;> ring1
+  rw [h1, h2, h3]
+  unfold delta
+  ring
+
+private theorem orbit_slope {a x : ℝ} (hx : x ≠ 0) :
+    4*x^2*(1-2/x^2+a/x^3)*((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))
+      - (2*x^2-2)*((x^2)^2*norm2 a x+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2)
+      - 2*x^2*delta a (x^2)*norm2 a x = 0 := by
+  unfold norm2 delta
+  field_simp <;> ring1
+
+private theorem orbit_curve {a x : ℝ} (hx : x ≠ 0) :
+    8*(1-2/x^2+a/x^3)^2*(x^2)^2
+      + 4*(1-2/x^2+a/x^3)*((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))
+      - 2*((x^2)^2*norm2 a x+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2)
+      - 4*x^2*(2*x^2-2)*norm2 a x - 2*delta a (x^2)*norm2 a x = -(2*marginal a x/x^2) := by
+  unfold norm2 delta marginal
+  field_simp <;> ring1
+
 /-- A circular orbit is an extremum of the potential. Its stability is decided
 by the sign of `marginal`. -/
 theorem stability {a x : ℝ} (hx : x ≠ 0) (hn : 0 < norm2 a x) :
@@ -946,48 +1003,10 @@ theorem stability {a x : ℝ} (hx : x ≠ 0) (hn : 0 < norm2 a x) :
   have hs := Real.sq_sqrt hn.le
   have hs0 := (Real.sqrt_pos.mpr hn).ne'
   unfold orbitEnergy orbitMomentum
-  generalize √(norm2 a x) = n at *
-  have e1 : fall a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) (x^2) =
-      (((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a (x^2)*
-      ((x^2)^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2))/n^2 := by
-    generalize 1-2/x^2+a/x^3 = E
-    generalize x*(1-2*a/x^3+a^2/x^4) = L
-    unfold fall
-    crunch
-  have e2 : fallSlope a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) (x^2) =
-      (4*x^2*(1-2/x^2+a/x^3)*((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))
-      - (2*x^2-2)*((x^2)^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2)
-      - 2*x^2*delta a (x^2)*n^2)/n^2 := by
-    generalize 1-2/x^2+a/x^3 = E
-    generalize x*(1-2*a/x^3+a^2/x^4) = L
-    unfold fallSlope
-    crunch
-  have e3 : fallCurve a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) (x^2) =
-      (8*(1-2/x^2+a/x^3)^2*(x^2)^2
-      + 4*(1-2/x^2+a/x^3)*((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))
-      - 2*((x^2)^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2)
-      - 4*x^2*(2*x^2-2)*n^2 - 2*delta a (x^2)*n^2)/n^2 := by
-    generalize 1-2/x^2+a/x^3 = E
-    generalize x*(1-2*a/x^3+a^2/x^4) = L
-    unfold fallCurve
-    crunch
-  rw [e1, e2, e3, hs]
-  refine ⟨?_, ?_, ?_⟩
-  · rw [div_eq_zero_iff]
-    left
-    unfold norm2 delta
-    crunch
-  · rw [div_eq_zero_iff]
-    left
-    unfold norm2 delta
-    crunch
-  · rw [div_eq_iff hn.ne']
-    trans -(2*marginal a x/x^2)
-    · unfold norm2 delta marginal
-      crunch
-    · generalize norm2 a x = N at *
-      have := hn.ne'
-      crunch
+  rw [fall_scale hs0, fallSlope_scale hs0, fallCurve_scale hs0, hs, orbit_zero hx,
+    orbit_slope hx, orbit_curve hx]
+  refine ⟨zero_div _, zero_div _, ?_⟩
+  rw [neg_div, div_div]
 
 def cbrt (y : ℝ) : ℝ := y^((1:ℝ)/3)
 def isco1 (a : ℝ) : ℝ := 1+cbrt (1-a^2)*(cbrt (1+a)+cbrt (1-a))
@@ -1124,48 +1143,35 @@ theorem plunge {a x r : ℝ} (hx : x ≠ 0) (hn : 0 < norm2 a x) (hm : marginal 
     crunch
   rw [hleft]
   unfold orbitEnergy orbitMomentum
-  generalize √(norm2 a x) = n at *
-  have e1 : fall a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) r =
-      (((1-2/x^2+a/x^3)*(r^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a r*
-      (r^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2))/n^2 := by
-    generalize 1-2/x^2+a/x^3 = E
-    generalize x*(1-2*a/x^3+a^2/x^4) = L
-    unfold fall
-    crunch
   have key : ((1-2/x^2+a/x^3)*(r^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a r*
       (r^2*norm2 a x+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2) =
       2/(3*x^2)*(r*(x^2-r)^3)*norm2 a x
         - r*(r-x^2)^2*(r+2*x^2)*marginal a x/(3*x^6) := by
     unfold norm2 delta marginal
     crunch
-  rw [e1, hs, key, hm, mul_zero, zero_div, sub_zero, mul_div_assoc, div_self hn.ne', mul_one]
+  rw [fall_scale hs0, hs, key, hm, mul_zero, zero_div, sub_zero, mul_div_assoc, div_self hn.ne', mul_one]
 
 /-- The velocity `flow` assigns to falling gas has the given constants and
 unit length. -/
-theorem plunge_norm {a E L r ur : ℝ} (h0 : r ≠ 0) (hD : delta a r ≠ 0)
-    (h : ur^2*r^4 = fall a E L r) :
-    let ut := ((r^2+a^2+2*a^2/r)*E-2*a*L/r)/delta a r
-    let up := (2*a*E/r+(1-2/r)*L)/delta a r
+theorem plunge_norm {a E L r ut up ur : ℝ} (h0 : r ≠ 0) (hD : delta a r ≠ 0)
+    (hut : ut = ((r^2+a^2+2*a^2/r)*E-2*a*L/r)/delta a r)
+    (hup : up = (2*a*E/r+(1-2/r)*L)/delta a r) (h : ur^2*r^4 = fall a E L r) :
     -(gtt a r 1*ut + gtp a r 1*up) = E ∧ gtp a r 1*ut + gpp a r 1*up = L ∧
     gtt a r 1*ut^2 + 2*gtp a r 1*ut*up + gpp a r 1*up^2 + r^2/delta a r*ur^2 = -1 := by
-  intro ut up
   obtain ⟨h1, h2, h3⟩ := equatorial_metric (a := a) h0
   have k1 : -(gtt a r 1*ut + gtp a r 1*up) = E := by
-    rw [h1, h2]
-    simp only [ut, up]
+    rw [h1, h2, hut, hup]
     simp only [delta] at hD ⊢
     crunch
   have k2 : gtp a r 1*ut + gpp a r 1*up = L := by
-    rw [h2, h3]
-    simp only [ut, up]
+    rw [h2, h3, hut, hup]
     simp only [delta] at hD ⊢
     crunch
   refine ⟨k1, k2, ?_⟩
   have hu : ur^2 = fall a E L r/r^4 := by
     rw [eq_div_iff (pow_ne_zero 4 h0), h]
   have k3 : -(E*ut) + L*up + r^2/delta a r*ur^2 = -1 := by
-    rw [hu]
-    simp only [ut, up]
+    rw [hu, hut, hup]
     simp only [fall, delta] at hD ⊢
     crunch
   linear_combination k3 - ut*k1 + up*k2

@@ -1,4 +1,5 @@
 import Schwarzschild
+import Kerr
 
 #print axioms Hole.first_integral
 #print axioms Hole.peak_factor
@@ -25,3 +26,57 @@ import Schwarzschild
 #print axioms Hole.axial_bound
 #print axioms Hole.kepler
 #print axioms Hole.flux_nonneg
+
+#print axioms Hole.Kerr.metric_det
+#print axioms Hole.Kerr.conserved_rates
+#print axioms Hole.Kerr.null_separates
+#print axioms Hole.Kerr.carter_form
+#print axioms Hole.Kerr.delta_slope
+#print axioms Hole.Kerr.radial_force
+#print axioms Hole.Kerr.polar_force
+#print axioms Hole.Kerr.carter
+#print axioms Hole.Kerr.potential_in_r
+#print axioms Hole.Kerr.pull_in_r
+#print axioms Hole.Kerr.null_first_integral
+#print axioms Hole.Kerr.radial_equation
+#print axioms Hole.Kerr.potential_slope
+#print axioms Hole.Kerr.first_integral
+#print axioms Hole.Kerr.sphere_velocity
+#print axioms Hole.Kerr.sphere_equation
+#print axioms Hole.Kerr.constraint_vanishes
+#print axioms Hole.Kerr.sphere_invariant
+#print axioms Hole.Kerr.axial_invariant
+#print axioms Hole.Kerr.camera_null
+#print axioms Hole.Kerr.inner_root
+#print axioms Hole.Kerr.horizon_factor
+#print axioms Hole.Kerr.exterior
+#print axioms Hole.Kerr.azimuth_primitive
+#print axioms Hole.Kerr.time_primitive
+#print axioms Hole.Kerr.regular_rate
+#print axioms Hole.Kerr.clock_rates
+#print axioms Hole.Kerr.margin_is_potential
+#print axioms Hole.Kerr.fold_critical
+#print axioms Hole.Kerr.mean_slope
+#print axioms Hole.Kerr.turning_point
+#print axioms Hole.Kerr.capture
+#print axioms Hole.Kerr.turns
+#print axioms Hole.Kerr.spherical_orbit
+#print axioms Hole.Kerr.spinless_energy
+#print axioms Hole.Kerr.spinless_accel
+#print axioms Hole.Kerr.spinless_critical
+#print axioms Hole.Kerr.gas_frequency
+#print axioms Hole.Kerr.equatorial_metric
+#print axioms Hole.Kerr.circular_orbit
+#print axioms Hole.Kerr.circular_geodesic
+#print axioms Hole.Kerr.fall_slope
+#print axioms Hole.Kerr.fall_curve
+#print axioms Hole.Kerr.stability
+#print axioms Hole.Kerr.cbrt_cube
+#print axioms Hole.Kerr.isco_formula
+#print axioms Hole.Kerr.plunge
+#print axioms Hole.Kerr.plunge_norm
+#print axioms Hole.Kerr.flux_roots
+#print axioms Hole.Kerr.flux_weight
+#print axioms Hole.Kerr.flux_derivative
+#print axioms Hole.Kerr.flux_integrand
+#print axioms Hole.Kerr.flux_factor

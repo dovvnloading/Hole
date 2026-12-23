@@ -158,8 +158,8 @@ test('the inspector follows a pan and measures the same ray in portrait and land
 });
 
 test('the formal model uses neither proof placeholders nor custom axioms', () => {
-  const source=read('formal/Schwarzschild.lean');
-  assert.doesNotMatch(source,/\b(sorry|admit|axiom|unsafe)\b/);
+  for (const file of ['Schwarzschild','Kerr'])
+    assert.doesNotMatch(read(`formal/${file}.lean`),/\b(sorry|admit|axiom|unsafe|native_decide)\b/);
 });
 
 test('visible-band response is red at low temperatures and bluer at high temperatures', () => {
@@ -182,10 +182,11 @@ test('visible-band response is red at low temperatures and bluer at high tempera
 });
 
 test('the Lean dependency audit covers every theorem', () => {
-  const names=[...read('formal/Schwarzschild.lean').matchAll(/^theorem (\w+)/gm)].map(m=>m[1]);
-  const audited=[...read('formal/Audit.lean').matchAll(/^#print axioms Hole\.(\w+)/gm)].map(m=>m[1]);
+  const theorems=(file,prefix)=>[...read(`formal/${file}.lean`).matchAll(/^theorem (\w+)/gm)].map(m=>prefix+m[1]);
+  const names=[...theorems('Schwarzschild',''),...theorems('Kerr','Kerr.')];
+  const audited=[...read('formal/Audit.lean').matchAll(/^#print axioms Hole\.([\w.]+)/gm)].map(m=>m[1]);
   assert.deepEqual(audited,names);
-  assert.ok(names.length>=25);
+  assert.ok(names.length>=78);
 });
 
 test('workers and their dependencies resolve under the Pages project path', () => {

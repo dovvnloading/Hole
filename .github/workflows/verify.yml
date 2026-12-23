@@ -48,9 +48,11 @@ jobs:
           lake env lean Audit.lean | tee "$RUNNER_TEMP/axioms.log"
           python3 - "$RUNNER_TEMP/axioms.log" <<'PY'
           import os, pathlib, re, sys
-          expected = set(re.findall(r'^theorem (\w+)', pathlib.Path('Schwarzschild.lean').read_text(), re.M))
+          def theorems(name, prefix):
+              return {prefix+t for t in re.findall(r'^theorem (\w+)', pathlib.Path(name).read_text(), re.M)}
+          expected = theorems('Schwarzschild.lean', '') | theorems('Kerr.lean', 'Kerr.')
           log = pathlib.Path(sys.argv[1]).read_text()
-          results = re.findall(r"'Hole\.(\w+)' depends on axioms:\s*\[([^\]]*)\]", log)
+          results = re.findall(r"'Hole\.([\w.]+)' depends on axioms:\s*\[([^\]]*)\]", log)
           assert expected and {name for name, _ in results} == expected, 'Missing audit output'
           for name, axioms in results:
               extra = set(map(str.strip, axioms.split(','))) - {'propext', 'Classical.choice', 'Quot.sound'}

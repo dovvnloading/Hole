@@ -48,7 +48,7 @@ The simulation shows a black hole of 100 million solar masses in Kerr spacetime.
 
 Radiation that the disk bends back onto itself, magnetic fields, scattering in the gas and polarisation are outside this model.
 
-The [mathematical notes and Lean project](./formal/) cover 25 theorems about the real-valued equations and their assumptions. They describe the non-spinning limit. The Kerr equations, the integrators, floating-point GPU operations and resulting images are outside the formal proof.
+The [mathematical notes and Lean project](./formal/) cover 78 theorems about the real-valued equations and their assumptions. Of these, 53 derive the Kerr light paths, the critical curve, the orbits of the gas and its heating from the metric. The other 25 describe the non-spinning model of the fallbacks. The integrators, floating-point GPU operations and resulting images are outside the formal proof.
 
 ## Run and verify
 
