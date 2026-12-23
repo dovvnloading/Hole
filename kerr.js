@@ -87,8 +87,8 @@ const Kerr = (() => {
       else {
         // Mass conservation thins the falling gas. It cools along a radiative
         // adiabat, for which the effective temperature varies as Σ^(1/12).
-        // The flow passes the edge at about the sound speed.
-        const thin=.004/(.004-v.ur)*edge/r;
+        // The drift at the edge is slow, of order the viscosity times (H/r)².
+        const thin=.0012/(.0012-v.ur)*edge/r;
         column=min(1,thin);
         T=atEdge*column**(1/12);
       }
@@ -96,7 +96,10 @@ const Kerr = (() => {
       const height=HEIGHT*(.2+.8*max(0,1-sqrt(edge/r)));
       out.set([column,v.up/v.ut,-v.ur/(v.ut*r),height/r],4*(SIZE+i));
     }
-    return {data:out,start,range,edge,peak};
+    // The camera meters the gas at one radius, so that a change of spin does
+    // not re-expose the whole picture.
+    const meter=(flux(max(8,1.6*edge),a)/peak)**.25;
+    return {data:out,start,range,edge,peak,meter};
   }
 
   // Visible radiance of a black body, from the Planck law and the CIE 1931

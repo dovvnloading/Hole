@@ -19,14 +19,13 @@ jobs:
         include:
           - {name: Metal, os: macos-15, id: metal, parts: 'check rate stills:0/1'}
           - {name: Direct3D 11, os: windows-2025, id: d3d11, parts: smoke}
-          - {name: Preview 1, os: windows-2025, id: p1, parts: 'size:960x540 rest:12 stills:1/14'}
-          - {name: Preview 3, os: windows-2025, id: p3, parts: 'size:960x540 rest:12 stills:3/14'}
-          - {name: Preview 4, os: windows-2025, id: p4, parts: 'size:960x540 rest:12 stills:4/14'}
-          - {name: Preview 5, os: windows-2025, id: p5, parts: 'size:960x540 rest:12 stills:5/14'}
-          - {name: Preview 6, os: windows-2025, id: p6, parts: 'size:960x540 rest:12 stills:6/14'}
-          - {name: Preview 8, os: windows-2025, id: p8, parts: 'size:960x540 rest:12 stills:8/14'}
-          - {name: Preview 11, os: windows-2025, id: p11, parts: 'size:960x540 rest:12 stills:11/14'}
-          - {name: Preview 12, os: windows-2025, id: p12, parts: 'size:960x540 rest:12 stills:12/14'}
+          - {name: Preview 1, os: windows-2025, id: p1, parts: 'size:1600x900 rest:9 stills:1/14'}
+          - {name: Preview 4, os: windows-2025, id: p4, parts: 'size:1600x900 rest:9 stills:4/14'}
+          - {name: Preview 5, os: windows-2025, id: p5, parts: 'size:1600x900 rest:9 stills:5/14'}
+          - {name: Preview 6, os: windows-2025, id: p6, parts: 'size:1600x900 rest:9 stills:6/14'}
+          - {name: Preview 8, os: windows-2025, id: p8, parts: 'size:1600x900 rest:9 stills:8/14'}
+          - {name: Preview 11, os: windows-2025, id: p11, parts: 'size:1600x900 rest:9 stills:11/14'}
+          - {name: Preview 12, os: windows-2025, id: p12, parts: 'size:1600x900 rest:9 stills:12/14'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:

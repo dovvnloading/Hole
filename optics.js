@@ -245,6 +245,9 @@ const Optics = (() => {
       fine+=weight*(textureLod(gas,vec3(angle*5.,radius*1.55,zeta*.11)+seed.yzx,max(0.,lod+.2))-.5);
       if (lod<3.4) wisp+=weight*(1.-smoothstep(1.8,3.4,lod))*
         (textureLod(gas,vec3(angle*19.,radius*5.3,zeta*.24)+seed.zxy,max(0.,lod+2.))-.5);
+      // A close view continues the cascade to smaller scales.
+      if (lod<-1.5) wisp+=.6*weight*(1.-smoothstep(-2.8,-1.5,lod))*
+        (textureLod(gas,vec3(angle*71.,radius*19.,zeta*.6)+seed.xzy,max(0.,lod+3.8))-.5);
       norm+=weight*weight;
     }
     float k=5.88*inversesqrt(norm);
@@ -278,7 +281,7 @@ const Optics = (() => {
     float moving=1./(g*energy);
     vec4 large,fine,wisp;
     turbulence(lr,phi,flow,zeta,t-lag.y,footprint,large,fine,wisp);
-    float clump=.50*large.r+.42*large.g+.46*fine.g+.36*fine.r+.42*wisp.g+.30*wisp.b;
+    float clump=.68*large.r+.50*large.g+.42*fine.g+.32*fine.r+.38*wisp.g+.26*wisp.b;
     // Wisps at the rim: thinning gas breaks up along the same structures.
     float ragged=mix(1.9,1.05,smoothstep(0.,.75,flow.x));
     float density=exp(ragged*clump-.5*ragged*ragged*.92);
@@ -290,7 +293,7 @@ const Optics = (() => {
     // which darkens the limb without an assumed angular law.
     float above=depth*.5*exp(-.7*abs(height)-.38*height*height);
     float warm=sqrt(sqrt(.75*(min(above,5.)+.6667)));
-    float heat=exp(.115*(.50*large.a+.45*large.g+.60*fine.a+.70*fine.g+.72*wisp.g+.3*wisp.r)-.015);
+    float heat=exp(.135*(.62*large.a+.80*large.g+.45*fine.a+.85*fine.g+.80*wisp.g+.25*wisp.r)-.035);
     float kelvin=temperature*body.x*warm*heat*g*.93;
     trace=vec4(r,phi,lag.y,flow.y);
     return vec4(blackbody(kelvin)*gain*disk,alpha*sat(disk*4.));
@@ -362,10 +365,10 @@ const Optics = (() => {
         stars+=tint/max(1.e-4,luma(tint))*flux*exp(-r2*1.6);
       }
       // 4044 zero-magnitude stars per steradian is white in the diffuse map.
-      // Points get twice the exposure so they stand out from the clouds.
-      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*2.*1.6/(PI*pitch*pitch*4044.);
+      // Points get three times the exposure so they stand out from the clouds.
+      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*3.*1.6/(PI*pitch*pitch*4044.);
     }
-    return light*starlight*sky*.045;
+    return light*starlight*sky*.06;
   }
 
   void main() {
@@ -553,7 +556,8 @@ const Optics = (() => {
     // Mild local exposure, like dodging a print. The beamed side is over a
     // hundred times brighter than the receding rim.
     float around=luma(textureLod(broad,uv,0.).rgb)*1.5*exposure;
-    c*=clamp(pow((around+.03)/.40,-.24),.55,1.8);
+    c*=clamp(pow((around+.03)/.40,-.32),.45,2.);
+    c=max(vec3(0.),mix(vec3(luma(c)),c,1.18));
     vec3 v=film(c);
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     color=vec4(v+d/255.,1.);
