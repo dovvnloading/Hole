@@ -88,7 +88,7 @@ const Kerr = (() => {
         // Mass conservation thins the falling gas. It cools along a radiative
         // adiabat, for which the effective temperature varies as Σ^(1/12).
         // The drift at the edge is slow, of order the viscosity times (H/r)².
-        const thin=.0012/(.0012-v.ur)*edge/r;
+        const thin=1e-4/(1e-4-v.ur)*edge/r;
         column=min(1,thin);
         T=atEdge*column**(1/12);
       }

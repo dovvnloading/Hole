@@ -200,7 +200,9 @@ const Optics = (() => {
   layout(location=0) out vec4 color;
   layout(location=1) out vec4 motion;
   const float HEIGHT=${Kerr.HEIGHT.toFixed(5)};
-  const float BAND=.40, BIRTH=.7, LIFE=3.3;
+  const float BAND=.40;
+  // Radians of rotation before large, fine and finest eddies are replaced.
+  const vec3 BIRTH=vec3(.55,.30,.18), LIFE=vec3(2.9,1.6,1.);
 
   vec3 blackbody(float T) {
     float x=log(max(T,${Kerr.COLD}.)/${Kerr.COLD}.)/${Kerr.SPAN.toFixed(9)};
@@ -215,43 +217,43 @@ const Optics = (() => {
   }
 
   /* Turbulence that lives in the gas. Overlapping rings each follow their
-     material along its true orbit for a few radians of rotation, so
-     differential rotation winds every eddy into a trailing filament. Rings
-     and generations cross-fade with constant variance. */
+     material along its true orbit, so differential rotation winds every
+     eddy into a trailing filament. Small eddies turn over faster and are
+     replaced before they are wound up. Rings and generations cross-fade
+     with constant variance. */
   void turbulence(float lr,float phi,vec4 flow,float zeta,float clock,float footprint,
                   out vec4 large,out vec4 fine,out vec4 wisp) {
     large=fine=wisp=vec4(0.);
-    float norm=1.e-6, s=lr/BAND, ring=floor(s), f=s-ring;
+    vec3 norm=vec3(1.e-6);
+    float s=lr/BAND, ring=floor(s), f=s-ring;
     f=f*f*(3.-2.*f);
     for (int i=0;i<4;i++) {
-      float id=ring+float(i>>1);
+      float id=ring+float(i>>1), half_=float(i&1);
       float share=(i>>1)==0 ? 1.-f : f;
       if (share<.004) continue;
       float rate=1./(exp(1.5*id*BAND)+spin);
-      float c=clock*rate/LIFE+.5*float(i&1)+fract(id*.618034);
-      float birth=floor(c), age=c-birth;
-      float weight=share*sq(sin(PI*age));
-      if (weight<.004) continue;
-      float time=(age*LIFE+BIRTH)/rate;
-      vec3 seed=hash(id,birth*2.+float(i&1));
-      // Trace the element back to where it was when the eddy formed.
-      float angle=(phi-flow.y*time)/TAU;
-      float radius=lr+min(1.6,flow.z*time);
+      vec3 c=clock*rate/LIFE+.5*half_+fract(id*vec3(.618034,.754878,.569840));
+      vec3 birth=floor(c), age=c-birth, weight=sin(PI*age);
+      weight*=share*weight;
+      vec3 time=(age*LIFE+BIRTH)/rate;
+      // Trace the element back to where it was when each eddy formed.
+      vec3 angle=(phi-flow.y*time)/TAU;
+      vec3 radius=lr+min(vec3(1.6),flow.z*time);
       // Winding compresses an eddy across the filament but not along it.
       // Split the difference, and leave the rest to supersampling.
-      float wind=sqrt(length(vec2(1.,1.5*flow.y*time)));
-      float lod=log2(footprint*wind*128.);
-      large+=weight*(textureLod(gas,vec3(angle,radius*.47,zeta*.045)+seed,max(0.,lod-1.6))-.5);
-      fine+=weight*(textureLod(gas,vec3(angle*5.,radius*1.55,zeta*.11)+seed.yzx,max(0.,lod+.2))-.5);
-      if (lod<3.4) wisp+=weight*(1.-smoothstep(1.8,3.4,lod))*
-        (textureLod(gas,vec3(angle*19.,radius*5.3,zeta*.24)+seed.zxy,max(0.,lod+2.))-.5);
+      vec3 wind=1.5*flow.y*time;
+      vec3 lod=log2(footprint*128.)+.25*log2(1.+wind*wind)-.7;
+      large+=weight.x*(textureLod(gas,vec3(angle.x,radius.x*.47,zeta*.045)+hash(id,birth.x*2.+half_),max(0.,lod.x-1.6))-.5);
+      fine+=weight.y*(textureLod(gas,vec3(angle.y*5.,radius.y*1.15,zeta*.11)+hash(id,birth.y*2.+half_).yzx,max(0.,lod.y+.1))-.5);
+      if (lod.z<3.4) wisp+=weight.z*(1.-smoothstep(1.8,3.4,lod.z))*
+        (textureLod(gas,vec3(angle.z*17.,radius.z*3.1,zeta*.24)+hash(id,birth.z*2.+half_).zxy,max(0.,lod.z+1.6))-.5);
       // A close view continues the cascade to smaller scales.
-      if (lod<-1.5) wisp+=.6*weight*(1.-smoothstep(-2.8,-1.5,lod))*
-        (textureLod(gas,vec3(angle*71.,radius*19.,zeta*.6)+seed.xzy,max(0.,lod+3.8))-.5);
+      if (lod.z<-1.5) wisp+=.6*weight.z*(1.-smoothstep(-2.8,-1.5,lod.z))*
+        (textureLod(gas,vec3(angle.z*67.,radius.z*13.,zeta*.6)+hash(id,birth.z*2.+half_).xzy,max(0.,lod.z+3.6))-.5);
       norm+=weight*weight;
     }
-    float k=5.88*inversesqrt(norm);
-    large*=k; fine*=k; wisp*=k;
+    vec3 k=5.88*inversesqrt(norm);
+    large*=k.x; fine*=k.y; wisp*=k.z;
   }
 
   float opacity(float x,float column) {return 16.*column*pow(6.*x,.75);}
@@ -281,7 +283,7 @@ const Optics = (() => {
     float moving=1./(g*energy);
     vec4 large,fine,wisp;
     turbulence(lr,phi,flow,zeta,t-lag.y,footprint,large,fine,wisp);
-    float clump=.68*large.r+.50*large.g+.42*fine.g+.32*fine.r+.38*wisp.g+.26*wisp.b;
+    float clump=.62*large.r+.46*large.g+.44*large.b+.42*fine.g+.32*fine.r+.36*wisp.g+.24*wisp.b;
     // Wisps at the rim: thinning gas breaks up along the same structures.
     float ragged=mix(1.9,1.05,smoothstep(0.,.75,flow.x));
     float density=exp(ragged*clump-.5*ragged*ragged*.92);
@@ -293,7 +295,7 @@ const Optics = (() => {
     // which darkens the limb without an assumed angular law.
     float above=depth*.5*exp(-.7*abs(height)-.38*height*height);
     float warm=sqrt(sqrt(.75*(min(above,5.)+.6667)));
-    float heat=exp(.135*(.62*large.a+.80*large.g+.45*fine.a+.85*fine.g+.80*wisp.g+.25*wisp.r)-.035);
+    float heat=exp(.145*(.55*large.a+.78*large.g+.72*large.b+.42*fine.a+.82*fine.g+.74*wisp.g+.30*wisp.r)-.055);
     float kelvin=temperature*body.x*warm*heat*g*.93;
     trace=vec4(r,phi,lag.y,flow.y);
     return vec4(blackbody(kelvin)*gain*disk,alpha*sat(disk*4.));
@@ -365,10 +367,11 @@ const Optics = (() => {
         stars+=tint/max(1.e-4,luma(tint))*flux*exp(-r2*1.6);
       }
       // 4044 zero-magnitude stars per steradian is white in the diffuse map.
-      // Points get three times the exposure so they stand out from the clouds.
-      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*3.*1.6/(PI*pitch*pitch*4044.);
+      // Points get far more exposure than the clouds, like a sky seen by eye.
+      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*60.*1.6/(PI*pitch*pitch*4044.);
     }
-    return light*starlight*sky*.06;
+    // Keep the sky neutral under the warm balance of the film.
+    return light*starlight*sky*.017*vec3(.84,1.,1.16);
   }
 
   void main() {
@@ -550,8 +553,9 @@ const Optics = (() => {
   }
   void main() {
     vec3 c=textureLod(source,uv,0.).rgb, g=textureLod(glow,uv,0.).rgb;
-    float k=clamp(.085*bloom,0.,.5);
-    c=c*(1.-k)+g*k*vec3(1.45,1.,.66);
+    // Light scattered in the lens glows around the highlights. The faint
+    // veil it leaves over the rest of the frame is dropped, so black is black.
+    c+=.10*bloom*smoothstep(.03,.42,luma(g))*g*vec3(1.45,1.,.66);
     c*=exposure*(1.-.6*dot(uv-.5,uv-.5));
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     vec3 v=film(c);
