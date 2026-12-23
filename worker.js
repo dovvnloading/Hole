@@ -1,6 +1,6 @@
 'use strict';
 
-importScripts('field.js?v=5', 'flow.js?v=5', 'kernel.js?v=5');
+importScripts('field.js?v=5', 'flow.js?v=5', 'kernel.js?v=5', 'sky.js?v=1');
 
 let raster;
 self.onmessage = ({data}) => {
@@ -10,6 +10,11 @@ self.onmessage = ({data}) => {
     const maps=data.portable ? Kernel.prepare(field,gas) : null;
     const transfer=new Set([...Object.values(field),gas,...Object.values(maps || {})].map(a=>a.buffer));
     postMessage({field,gas,maps},[...transfer]);
+    return;
+  }
+  if(type==='sky'){
+    const result=Sky.build(data.stars,data.glow);
+    postMessage(result,[result.map.buffer]);
     return;
   }
   if(type==='init'){

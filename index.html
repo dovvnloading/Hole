@@ -12,12 +12,14 @@
   <script defer src="field.js?v=5"></script>
   <script defer src="flow.js?v=5"></script>
   <script defer src="kernel.js?v=5"></script>
-  <script defer src="portable.js?v=6"></script>
-  <script defer src="optics.js?v=5"></script>
-  <script defer src="renderer.js?v=5"></script>
+  <script defer src="portable.js?v=7"></script>
+  <script defer src="kerr.js?v=1"></script>
+  <script defer src="sky.js?v=1"></script>
+  <script defer src="optics.js?v=6"></script>
+  <script defer src="renderer.js?v=6"></script>
   <script defer src="software.js?v=5"></script>
   <script defer src="sound.js?v=5"></script>
-  <script defer src="main.js?v=6"></script>
+  <script defer src="main.js?v=7"></script>
 </head>
 <body>
   <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -65,7 +67,7 @@
           <dt>Light travel time</dt><dd id="probeTime"></dd>
           <dt>Observed temperature</dt><dd id="probeTemp"></dd>
         </dl>
-        <p>Schwarzschild · 100 million M☉<br>1 Rₛ ≈ 295 million km</p>
+        <p><span id="probeModel">Kerr</span> · 100 million M☉<br>1 Rₛ ≈ 295 million km</p>
         <a href="https://github.com/dovvnloading/Hole/tree/main/formal" target="_blank" rel="noopener noreferrer">Model and Lean proofs</a>
       </aside>
       <svg id="probe" aria-hidden="true"><use href="#scope"/></svg>
@@ -106,6 +108,7 @@
         <div class="tabs" role="group" aria-label="Settings category">
           <button aria-pressed="true" data-page="light">Light</button>
           <button aria-pressed="false" data-page="camera">Camera</button>
+          <button aria-pressed="false" data-page="hole">Hole</button>
         </div>
         <div id="sliders"></div>
         <p class="scale-note">At 1×, one second plays one simulated hour.</p>

@@ -1,392 +1,547 @@
-// All optical passes operate in scene light. Gamma is applied once, at output.
+'use strict';
+// GPU programs. Every pass works in linear scene light until `finish`.
 const Optics = (() => {
   const vertex = `#version 300 es
   out vec2 uv;
   void main() {
     uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    gl_Position = vec4(uv * 2.0 - 1.0, 0., 1.);
+    gl_Position = vec4(uv*2. - 1., 0., 1.);
   }`;
 
   const header = `#version 300 es
   precision highp float;
+  precision highp int;
   precision highp sampler2D;
+  precision highp sampler3D;
   in vec2 uv;
-  out vec4 color;
   const float PI = 3.141592653589793;
   const float TAU = 6.283185307179586;
   float sat(float v) {return clamp(v,0.,1.);}
   float sq(float v) {return v*v;}
-  mat2 rotate(float a) {
-    float c=cos(a),s=sin(a);
-    return mat2(c,s,-s,c);
+  float luma(vec3 c) {return dot(c,vec3(.2126,.7152,.0722));}
+  `;
+
+  // Periodic turbulence for the gas, baked once into a small volume.
+  // R: large eddies. G: thin current sheets. B: fine eddies. A: heating.
+  // Each channel has mean 0.5 and standard deviation close to 0.17.
+  const volume = header + `
+  uniform float depth;
+  out vec4 color;
+  uvec3 pcg(uvec3 v) {
+    v=v*1664525u+1013904223u;
+    v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+    v^=v>>16u;
+    v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+    return v;
   }
-  // Reversible light encoding also works on GPUs without float render targets.
-  vec4 packLight(vec3 c) {return vec4(sqrt(max(c, vec3(0.)) / 24.), 1.);}
-  vec3 light(sampler2D tex, vec2 p) {
-    vec3 v=texture(tex,p).rgb;
-    return 24.*v*v;
+  float corner(ivec3 c, vec3 f, ivec3 o, ivec3 period, uint seed) {
+    uvec3 h=pcg(uvec3((c+o)%period)+uvec3(seed*17u,seed*131u,seed*71u));
+    return dot(vec3(h>>8u)*(2./16777215.)-1., f-vec3(o));
+  }
+  float eddies(vec3 p, int cells, uint seed) {
+    ivec3 period=ivec3(cells,cells,max(1,cells/2));
+    p=fract(p)*vec3(period);
+    ivec3 c=ivec3(p);
+    vec3 f=p-vec3(c), s=f*f*f*(f*(f*6.-15.)+10.);
+    #define N(x,y,z) corner(c,f,ivec3(x,y,z),period,seed)
+    return 3.4*mix(mix(mix(N(0,0,0),N(1,0,0),s.x),mix(N(0,1,0),N(1,1,0),s.x),s.y),
+                   mix(mix(N(0,0,1),N(1,0,1),s.x),mix(N(0,1,1),N(1,1,1),s.x),s.y),s.z);
+  }
+  void main() {
+    vec3 p=vec3(uv,depth);
+    // Fold the coordinates with a slower flow so eddies curl and stretch.
+    vec3 fold=vec3(eddies(p,3,1u),eddies(p,3,2u),eddies(p,4,3u));
+    vec3 q=p+.052*fold;
+    vec3 curl=vec3(eddies(q,8,4u),eddies(q,8,5u),eddies(q,8,6u));
+    vec3 s=q+.017*curl;
+    float big=.80*eddies(q,4,7u)+.50*eddies(s,8,8u)+.29*eddies(s,16,9u)+.15*eddies(s,32,10u);
+    float sheet=0.;
+    sheet+=.72*(.80-abs(eddies(s,6,11u)));
+    sheet+=.52*(.80-abs(eddies(s+.006*curl.zxy,13,12u)));
+    sheet+=.36*(.80-abs(eddies(s,28,13u)));
+    float fine=.74*eddies(s,14,14u)+.54*eddies(s,28,15u)+.36*eddies(s,46,16u);
+    float heat=.76*eddies(q,5,17u)+.52*eddies(s,11,18u)+.38*eddies(s,23,19u);
+    color=clamp(.5+.17*vec4(big,1.7*sheet,fine,heat),0.,1.);
+  }`;
+
+  // The geodesic core. kerr.js documents the equations and runs the same
+  // steps in double precision. The two are compared in the browser tests.
+  const kerr = `
+  uniform float spin, station, elevation, bearing, roll, zoom;
+  uniform vec2 resolution, pan, jitter;
+  const float FRAME=${Kerr.FRAME.toFixed(12)};
+  const float RIM=${Kerr.RIM.toFixed(1)};
+  float a2,outer,inner,energy,lam,K,Kt,c1,c2,c3,pitch;
+  // Current step: endpoints, derivatives and the regular clock integrals.
+  float u,w,u1,w1,h;
+  vec3 n,m,n1,m1;
+  vec2 q,q1,edge,turn,origin;
+
+  float pull(float x) {return x*(c1+x*(c2+x*c3));}
+  vec3 swing(vec3 d) {return -(K+2.*a2*d.z*d.z)*d+vec3(0.,0.,a2*d.z);}
+  vec2 rates(float x,float y,float z) {
+    float g=1.+a2*x*x, d=Kt/max(1.e-7,g-spin*lam*x*x+abs(y));
+    return vec2(spin*(d*x*x-1.),g*d+spin*(lam-spin*(1.-z*z)));
+  }
+  vec2 singular(float x) {
+    float r=1./x, k=1./(outer-inner);
+    float p=log(max(1.e-6,(r-outer)*.5)), i=log((r-inner)*.5);
+    return vec2(spin*k*(p-i),r+2.*k*(outer*p-inner*i));
+  }
+  float hermite(float a,float da,float b,float db,float s) {
+    float t=1.-s;
+    return t*t*(1.+2.*s)*a+s*s*(3.-2.*s)*b+h*s*t*(t*da-s*db);
+  }
+  vec3 hermite(vec3 a,vec3 da,vec3 b,vec3 db,float s) {
+    float t=1.-s;
+    return t*t*(1.+2.*s)*a+s*s*(3.-2.*s)*b+h*s*t*(t*da-s*db);
+  }
+  // Pinhole camera in the frame of a zero-angular-momentum observer.
+  void launch(vec2 pixel,float angle) {
+    a2=spin*spin;
+    float root=sqrt(1.-a2);
+    outer=1.+root; inner=a2/outer;
+    pitch=FRAME/(.186*min(resolution.y,resolution.x*.82)*zoom);
+    vec2 p=(pixel-(.5+pan)*resolution)*pitch;
+    float cr=cos(roll), sr=sin(roll);
+    vec3 dir=normalize(vec3(1.,p.x*cr+p.y*sr,p.y*cr-p.x*sr));
+    float r=station, c=sin(elevation), s=cos(elevation);
+    float S=r*r+a2*c*c, D=r*r-2.*r+a2, B=r*r+a2;
+    float A=B*B-a2*D*s*s, radius=sqrt(A/S);
+    energy=sqrt(S*D/A)-2.*spin*r/A*radius*s*dir.y;
+    float mp=radius*dir.y/energy, mt=-sqrt(S)*dir.z/energy;
+    float cb=cos(bearing), sb=sin(bearing);
+    n=vec3(s*cb,s*sb,c);
+    m=vec3(mt*c*cb-mp*sb,mt*c*sb+mp*cb,-mt*s);
+    lam=-s*mp;
+    K=mt*mt+mp*mp-a2*c*c;
+    Kt=K-2.*spin*lam+a2;
+    c1=a2-K; c2=3.*Kt; c3=-2.*a2*(K-lam*lam);
+    u=1./r; w=sqrt(S*D)*dir.x/(energy*r*r);
+    h=angle/sqrt(K+9.);
+    q=vec2(0.);
+    edge=rates(u,w,n.z);
+    origin=turn=singular(u);
+  }
+  // One Runge-Kutta-Nystrom step for the path and Simpson's rule for clocks.
+  void advance() {
+    float k1=pull(u), k2=pull(u+.5*h*w+.125*h*h*k1), k3=pull(u+h*w+.5*h*h*k2);
+    u1=u+h*w+h*h/6.*(k1+2.*k2);
+    w1=w+h/6.*(k1+4.*k2+k3);
+    vec3 j1=swing(n), j2=swing(n+.5*h*m+.125*h*h*j1), j3=swing(n+h*m+.5*h*h*j2);
+    n1=n+h*m+h*h/6.*(j1+2.*j2);
+    m1=m+h/6.*(j1+4.*j2+j3);
+    vec2 mid=rates(.5*(u+u1)+.125*h*(w-w1),1.5*(u1-u)/h-.25*(w+w1),.5*(n.z+n1.z)+.125*h*(m.z-m1.z));
+    vec2 last=rates(u1,w1,n1.z);
+    q1=q+h/6.*(edge+4.*mid+last);
+    edge=last;
+    if (w>=0. && w1<0.) turn=singular(hermite(u,w,u1,w1,w/(w-w1)));
+  }
+  void accept() {u=u1; w=w1; n=n1; m=m1; q=q1;}
+  // Azimuth lag and light travel time since the camera.
+  vec2 clocks(vec2 regular,float x,float y) {
+    vec2 s=singular(x);
+    return regular+(y>=0. ? origin-s : origin+s-2.*turn);
+  }
+  vec3 escape() {
+    float s=u/(u-u1);
+    for (int i=0;i<3;i++) s-=hermite(u,w,u1,w1,s)/(h*mix(w,w1,s));
+    s=sat(s);
+    vec3 d=normalize(hermite(n,m,n1,m1,s));
+    float lag=mix(q.x,q1.x,s)+origin.x-2.*turn.x, c=cos(lag), k=sin(lag);
+    return vec3(d.x*c+d.y*k,d.y*c-d.x*k,d.z);
+  }
+  uniform sampler2D matter;
+  uniform vec2 table;
+  vec4 look(float x,int row) {
+    x=clamp(x,0.,1.)*1022.999;
+    int i=int(x);
+    return mix(texelFetch(matter,ivec2(i,row),0),texelFetch(matter,ivec2(i+1,row),0),x-float(i));
+  }
+  float shift(float x,float y,vec4 gas) {
+    float D=1.-2.*x+a2*x*x;
+    return 1./(energy*max(1.e-4,gas.y-lam*gas.z-y/D*gas.w));
   }
   `;
 
-  const noiseFunctions = `  float noise(vec2 p) { return textureLod(grain,(p+.5)/512.,0.).r; }
-  vec3 noise3(vec2 p) { return textureLod(grain,(p+.5)/512.,0.).gba; }
-  float smoothNoise(vec2 p) {
-    vec2 f=fract(p);
-    return noise(floor(p)+f*f*(3.-2.*f));
-  }
-
-`;
-
-  // Each seed describes a fixed world-space direction. Draw both parity
-  // images through the inverse ray map instead of smearing a star texture.
-  const starVertex = `#version 300 es
-  precision highp float;
-  precision highp int;
-  precision highp sampler2D;
-  uniform sampler2D projection;
-  uniform float elevation, bearing, roll, zoom;
-  uniform vec2 pan, resolution;
-  out vec3 tint;
-  out float strength;
-  const float TAU=6.28318530718;
-  float hash(uint x) {
-    x^=x>>16u; x*=0x7feb352du;
-    x^=x>>15u; x*=0x846ca68bu;
-    x^=x>>16u; return float(x)/4294967296.;
-  }
-  void main(){
-    uint seed=uint(gl_VertexID/2)*5u+1u;
-    float y=2.*hash(seed)-1.;
-    float a=hash(seed+1u)*TAU-bearing;
-    float r=sqrt(max(0.,1.-y*y));
-    float z=r*cos(a), si=sin(elevation), co=cos(elevation);
-    float ca=clamp(si*y+co*z,-1.,1.);
-    float parity=(gl_VertexID&1)==0 ? 1. : -1.;
-    vec2 v=vec2(r*sin(a),co*y-si*z);
-    float sa=max(length(v),1.e-6);
-    float theta=atan(sa,ca);
-    float x=(parity>0. ? theta : TAU-theta)*4095./TAU;
-    int i=clamp(int(x),0,4094);
-    vec2 lut=mix(texelFetch(projection,ivec2(i,0),0).rg,
-      texelFetch(projection,ivec2(i+1,0),0).rg,fract(x));
-    float unit=.186*min(resolution.y,resolution.x*.82)*zoom;
-    vec2 dir=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*v/sa;
-    vec2 clip=2.*(pan+parity*dir*lut.x*unit/2.59807621135/resolution);
-    gl_Position=vec4(3.,3.,0.,1.);
-    gl_PointSize=1.;
-    strength=0.; tint=vec3(0.);
-    if(lut.x<2.59 || any(greaterThan(abs(clip),vec2(1.01)))) return;
-    float mag=hash(seed+2u);
-    float lum=(.036+.125*mag*mag+.26*pow(mag,12.)+.75*pow(mag,83.))*lut.y/sa;
-    if (lum<.0012) return;
-    gl_Position=vec4(clip,0.,1.);
-    float color=hash(seed+3u);
-    tint=mix(vec3(.52,.69,1.),vec3(1.,.97,.89),smoothstep(.0,.48,color));
-    tint=mix(tint,vec3(1.,.64,.35),smoothstep(.58,1.,color));
-    strength=sqrt(lum);
-    gl_PointSize=clamp(4.5+strength*.47,4.5,6.)*clamp(min(resolution.x,resolution.y)/1080.,.85,1.65);
-  }`;
-
-  const starFragment = `#version 300 es
-  precision highp float;
-  in vec3 tint;
-  in float strength;
+  // Diagnostic output for the tests: radius, frequency shift, delay and
+  // state of the first midplane crossing, or the direction of escape.
+  const probe = header + kerr + `
+  uniform float want;
   out vec4 color;
   void main() {
-    vec2 d=gl_PointCoord-.5;
-    float d2=dot(d,d);
-    float psf=exp(-d2*14.)+.078*exp(-d2*5.5);
-    color=vec4(sqrt(tint)*strength*psf*.74,1.);
+    launch(gl_FragCoord.xy,want>1.5 ? .06 : .12);
+    vec4 hit=vec4(0.);
+    float state=0.;
+    vec3 sky=vec3(0.);
+    for (int i=0;i<420;i++) {
+      advance();
+      if (hit.x==0. && n.z*n1.z<=0.) {
+        float a=0.,b=1.;
+        for (int j=0;j<24;j++) {
+          float s=.5*(a+b);
+          if (hermite(n.z,m.z,n1.z,m1.z,s)*n.z>0.) a=s; else b=s;
+        }
+        float x=hermite(u,w,u1,w1,a), y=mix(w,w1,a), r=1./x;
+        if (r<RIM && r>table.x)
+          hit=vec4(r,shift(x,y,look(log(r/table.x)/table.y,0)),clocks(mix(q,q1,a),x,y).y,1.);
+      }
+      if (u1<=0.) {sky=escape(); state=1.; break;}
+      if (u1*outer>=.9995) {state=2.; break;}
+      accept();
+    }
+    color=want<.5 ? vec4(hit.xyz,state) : vec4(sky,state);
   }`;
 
-  const scene = header + `
-  uniform sampler2D orbits, directions, grain, stars, material, spectral, dustMap, support;
-  uniform vec2 resolution, pan;
-  uniform float t, elevation, bearing, roll, zoom, disk, temperature, starlight, shutter, quality;
-  const float critical = 2.59807621135;
-  const float observer = 48.;
-  const float axisScale = ${4095/Field.range};
-  const float axisOffset = ${Math.cbrt(Field.critical)};
+  const scene = header + kerr + `
+  uniform sampler3D gas;
+  uniform sampler2D spectral, milky, points;
+  uniform float t, frame, disk, temperature, gain, starlight, quality, sky, drift, sweep;
+  layout(location=0) out vec4 color;
+  layout(location=1) out vec4 motion;
+  const float ASPECT=${Kerr.ASPECT.toFixed(5)};
+  const float BAND=.40, BIRTH=.7, LIFE=3.3;
 
-  ` + noiseFunctions + `
-  float columnFor(float q) {
-    float x=(sign(q)*pow(abs(q),1./3.)+axisOffset)*axisScale;
-    return q<0. ? sqrt(max(0.,x*axisOffset*axisScale)) : x;
+  vec3 blackbody(float T) {
+    float x=log(max(T,${Kerr.COLD}.)/${Kerr.COLD}.)/${Kerr.SPAN.toFixed(9)};
+    return textureLod(spectral,vec2((.5+1023.*min(x,1.))/1024.,.5),0.).rgb;
+  }
+  vec3 hash(float a,float b) {
+    uvec3 v=uvec3(uint(int(a)+4096),uint(int(b)+4096),77u)*uvec3(1664525u,22695477u,1013904223u)+1013904223u;
+    v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+    v^=v>>16u;
+    v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+    return vec3(v>>8u)/16777216.;
   }
 
-  // Manual interpolation keeps the orbit atlas independent of float extensions.
-  vec2 orbit(float x, float phi, vec2 turn) {
-    vec2 p=vec2(x,phi*(767./(3.*PI)));
-    ivec2 i=clamp(ivec2(p),ivec2(0),ivec2(4094,766));
-    vec2 f=clamp(p-vec2(i),0.,1.);
-    vec2 hit=mix(
-      mix(texelFetch(orbits,i,0).rg,texelFetch(orbits,i+ivec2(1,0),0).rg,f.x),
-      mix(texelFetch(orbits,i+ivec2(0,1),0).rg,texelFetch(orbits,i+ivec2(1,1),0).rg,f.x),f.y);
-    if (phi>turn.x && hit.x>1./19. && hit.x<1./3.) {
-      float r=1./hit.x;
-      hit.y+=2.*(r+log(r-1.)-turn.y);
+  /* Turbulence that lives in the gas. Overlapping rings each follow their
+     material along its true orbit for a few radians of rotation, so
+     differential rotation winds every eddy into a trailing filament. Rings
+     and generations cross-fade with constant variance. */
+  void turbulence(float lr,float phi,vec4 flow,float zeta,float clock,float footprint,
+                  out vec4 large,out vec4 fine) {
+    large=fine=vec4(0.);
+    float norm=1.e-6, s=lr/BAND, ring=floor(s), f=s-ring;
+    f=f*f*(3.-2.*f);
+    for (int i=0;i<4;i++) {
+      float id=ring+float(i>>1);
+      float share=(i>>1)==0 ? 1.-f : f;
+      if (share<.004) continue;
+      float rate=1./(exp(1.5*id*BAND)+spin);
+      float c=clock*rate/LIFE+.5*float(i&1)+fract(id*.618034);
+      float birth=floor(c), age=c-birth;
+      float weight=share*sq(sin(PI*age));
+      if (weight<.004) continue;
+      float time=(age*LIFE+BIRTH)/rate;
+      vec3 seed=hash(id,birth*2.+float(i&1));
+      // Trace the element back to where it was when the eddy formed.
+      float angle=(phi-flow.y*time)/TAU;
+      float radius=lr+min(1.6,flow.z*time);
+      float wind=length(vec2(1.,1.5*flow.y*time));
+      vec3 p=vec3(angle*3.,radius*.62,zeta*.050);
+      vec3 d=vec3(angle*14.,radius*2.7,zeta*.16);
+      float lod=log2(footprint*wind*128.);
+      large+=weight*(textureLod(gas,p+seed,max(0.,lod-.9))-.5);
+      fine+=weight*(textureLod(gas,d+seed.yzx,max(0.,lod+1.25))-.5);
+      norm+=weight*weight;
     }
-    return hit;
+    float k=5.88*inversesqrt(norm);
+    large*=k; fine*=k;
   }
 
-  // Background radiance is parametrized on the outgoing celestial sphere.
-  // Point sources have their own inverse map. The diffuse sky has no
-  // longitude seam because its noise coordinates are Cartesian.
-  vec3 cosmos(vec3 d, float b, float bend) {
-    d.xz=rotate(-bearing)*d.xz;
-    d.xy=rotate(.67)*d.xy;
-    vec2 p=vec2(d.x+.37*d.z,d.y-.18*d.z)*11.;
-    vec3 warp=noise3(p*.71+8.);
-    p+=warp.xy*1.2+noise3(p*2.75).xy*.14;
-    float cloud=.46*smoothNoise(p)+.26*smoothNoise(p*2.1)
-                +.18*smoothNoise(p*4.55)+.1*noise(p*11.);
-    float dust=noise(p*15.)*.6+noise(p*36.)*.4;
-    float band=exp(-abs(d.y-.31+.29*(cloud-.5))*9.);
-    float galaxy=pow(sat(cloud*1.8-.37),3.)*(.08+band)*(.2+dust);
-    vec3 mist=mix(vec3(.33,.55,.93),vec3(1.,.78,.57),warp.z);
-    vec3 v=vec3(.00014,.00022,.00042)+mist*(.0016*cloud+.081*galaxy);
-    vec3 points=textureLod(stars,gl_FragCoord.xy/resolution,0.).rgb;
-    vec2 p1=vec2(atan(d.x,-d.z)*3./PI,asin(clamp(d.y,-1.,1.))*1.4);
-    vec2 dx=dFdx(p1),dy=dFdy(p1);
-    vec3 faint=textureGrad(dustMap,p1,dx,dy).rgb;
-    v+=points*points+faint*.053*smoothstep(.06,.25,abs(sin(bend)));
-    return v*starlight*step(critical,b)*step(.001,bend);
+  // Emission, absorption and frequency shift at one point in the gas. The
+  // photon number per phase-space cell I/nu^3 is invariant along the path,
+  // so a black body at T is seen as an exact black body at g T.
+  vec4 sampleGas(float x,float y,vec3 d,vec2 regular,float path,float footprint,
+                 out vec4 trace) {
+    trace=vec4(0.);
+    float r=1./x, zeta=d.z/ASPECT;
+    if (r>=RIM || r<=table.x || abs(zeta)>3.6) return vec4(0.);
+    float lr=log(r), at=log(r/table.x)/table.y;
+    vec4 body=look(at,0), flow=look(at,1);
+    vec2 lag=clocks(regular,x,y);
+    float phi=atan(d.y,d.x)-lag.x;
+    float g=shift(x,y,body);
+    float moving=1./(g*energy);
+    vec4 large,fine;
+    turbulence(lr,phi,flow,zeta,t-lag.y,footprint,large,fine);
+    float clump=.62*large.r+.58*large.g+.34*fine.g+.30*fine.b;
+    // Wisps at the rim: thinning gas breaks up along the same structures.
+    float ragged=mix(2.1,1.05,smoothstep(0.,.75,flow.x));
+    float density=exp(ragged*clump-.5*ragged*ragged*.86);
+    float height=zeta+.30*large.a;
+    float layer=exp(-.5*height*height)+.018*exp(-.9*abs(zeta));
+    float depth=22.*flow.x*pow(6.*x,.6);
+    float H=ASPECT*r;
+    float thick=depth*density*layer/(2.5066*H)*moving*(r*r+a2*d.z*d.z)*path;
+    float alpha=1.-exp(-thick);
+    // Grey atmosphere in radiative equilibrium. Deeper layers are hotter,
+    // which darkens the limb without an assumed angular law.
+    float above=depth*.5*exp(-.7*abs(height)-.38*height*height);
+    float warm=sqrt(sqrt(.75*(min(above,5.)+.6667)));
+    float heat=exp(.115*(.75*large.a+.55*large.g+.5*fine.a+.4*fine.g)-.012);
+    float kelvin=temperature*body.x*warm*heat*g*.93;
+    trace=vec4(r,phi,lag.y,flow.y);
+    return vec4(blackbody(kelvin)*gain*disk,alpha*sat(disk*4.));
   }
 
-  // Two overlapping Lagrangian charts. Each chart is transported along
-  // circular characteristics for its lifetime. Adjacent charts use
-  // different material and join with zero slope and continuous variance.
-  vec4 current(vec2 uv, vec2 delta, float clock, float omega, float span, float dr) {
-    float i=floor(clock/span);
-    float age=clock-i*span;
-    float s=age/span;
-
-    float shear=omega*age;
-    // UV derivatives include orbital shear across a pixel and a finite
-    // shutter along the direction of rotation. Never differentiate atan
-    // through its branch cut or differentiate a wrapped time coordinate.
-    vec2 offset=vec2(.381966011,.237613);
-    vec2 c=uv-fract(i*offset)-vec2(shear/TAU,0.);
-    vec2 d=uv-fract((i+1.)*offset)-vec2((shear-omega*span)/TAU,0.);
-    // d(omega)/d(log r)=-3 omega / 2. Evaluate the two different
-    // footprint ellipses on either side of a chart handoff. The sky
-    // and the gas use independent filters.
-    float blur=omega*shutter/TAU;
-    vec2 dx=vec2(.54*length(vec2(delta.x,blur)),0.);
-    vec2 dy=vec2(.48*shear*dr/TAU,.556*delta.y);
-    vec4 F=textureGrad(material,c,dx,dy);
-    dy.x-=.48*omega*span*dr/TAU;
-    vec4 G=textureGrad(material,d,dx,dy);
-    float f=s*s*(3.-2.*s);
-    return (mix(F,G,f)-.5)*inversesqrt(f*f+sq(1.-f));
+  // Octahedral map of the celestial sphere.
+  vec2 octahedron(vec3 d) {
+    d/=abs(d.x)+abs(d.y)+abs(d.z);
+    vec2 s=vec2(d.x<0.?-1.:1.,d.y<0.?-1.:1.);
+    return d.z<0. ? (1.-abs(d.yx))*s : d.xy;
   }
-
-  // Transfer along a single intersection. The mean emissivity is set by
-  // the relativistic thin-disk flux. Fluctuations affect both the color
-  // temperature and emission, before frequency shift and the camera PSF.
-  vec4 emission(float r, float az, float j, float grazing, float dt,
-                float dr, float da, float height) {
-    float u=1./r, lr=log(r/3.);
-    float omega=sqrt(.5*u*u*u);
-    float g=sqrt((1.-1.5*u)/(1.-1./observer))/(1.-omega*j);
-    float radial=sq(textureLod(spectral,vec2((.5+1023.*(r-3.)/16.)/1024.,.5),0.).a);
-    float clock=t-dt;
-    vec2 uv0=vec2((az+.31*lr)/TAU,lr*.50);
-    vec2 footprint=vec2(da/TAU,.50*dr);
-    vec4 A=current(uv0,footprint,clock,omega,42.,dr);
-    vec4 B=current(uv0*vec2(5.,1.74)+vec2(.13,.43),footprint*vec2(5.,1.74),clock,5.*omega,14.,dr);
-    vec4 C=current(uv0*vec2(13.,2.05)+.52,footprint*vec2(13.,2.05),clock,13.*omega,8.,dr);
-    float curl=A.a+.42*B.a;
-    float fluct=dot(A.rgb,vec3(1.24,1.1,1.08))+dot(B.rgb,vec3(.91,.88,.71))+dot(C.rgb,vec3(.84,.78,.64));
-    float density=exp2(clamp(2.30*fluct-.68,-3.8,3.5));
-    float intensity=radial*sq(sq(g))*density;
-    float kelvin=temperature*sqrt(sqrt(max(1.e-9,radial)))*g*exp2(.166*fluct-.081*abs(height));
-    vec3 rgb=textureLod(spectral,vec2((.5+1023.*sat((kelvin-800.)/23200.))/1024.,.5),0.).rgb;
-    float column=1.+.78*exp(-grazing*5.);
-    float opacity=smoothstep(3.,3.48,r)*(1.-smoothstep(8.,18.5,r));
-    float optical=opacity*sat((.46+.48*density+.16*curl)*column);
-    vec3 radiance=rgb*rgb*intensity*column*.76;
-    return vec4(radiance*disk,optical*sat(disk*3.));
+  vec3 unfold(vec2 p) {
+    vec3 d=vec3(p,1.-abs(p.x)-abs(p.y));
+    float k=max(-d.z,0.);
+    d.x+=d.x<0.?k:-k; d.y+=d.y<0.?k:-k;
+    return normalize(d);
   }
-
-  vec4 layer(vec2 hit,float az,float j,float grazing,float dr,float da,float height) {
-    if (hit.x<=1./19. || hit.x>=1./3.) return vec4(0.);
-    float r=1./hit.x;
-    float delay=observer-r+log((observer-1.)/(r-1.))+hit.y;
-    return emission(r,az,j,grazing,delay,dr,da,height);
+  vec3 cloud(vec2 p,float lod) {
+    // Cubic filtering hides the texel lattice when the lens magnifies.
+    vec2 size=vec2(textureSize(milky,0));
+    vec2 x=p*size-.5, f=fract(x);
+    x-=f;
+    vec2 a=f*f, b=a*f;
+    vec2 w0=(1.-3.*f+3.*a-b)/6., w1=(4.-6.*a+3.*b)/6., w3=b/6., w2=1.-w0-w1-w3;
+    vec2 s0=w0+w1, s1=w2+w3;
+    vec2 p0=(x-.5+w1/s0)/size, p1=(x+1.5+w3/s1)/size;
+    #define T(X,Y) sq3(textureLod(milky,vec2(X,Y),lod).rgb)
+    #define sq3(v) ((v)*(v))
+    return s0.y*(s0.x*T(p0.x,p0.y)+s1.x*T(p1.x,p0.y))+s1.y*(s0.x*T(p0.x,p1.y)+s1.x*T(p1.x,p1.y));
   }
-  vec4 bounds(float phi){
-    float X=clamp(phi*(2047./(3.*PI)),0.,2046.9998);
-    return mix(texelFetch(support,ivec2(int(X),0),0),texelFetch(support,ivec2(int(X)+1,0),0),fract(X));
-  }
-
-  // Integrate the footprint of an unresolved image as three annuli.
-  // Differences of the camera's cumulative PSF conserve strip energy
-  // when a complete lensing band is narrower than one screen pixel.
-  vec4 sliver(float dist,vec4 limits,float pixel,float phi, float az,float proj,float grazing){
-    vec4 C=smoothstep(vec4(-1.58),vec4(1.58),(limits-dist)/pixel);
-    vec3 w=C.yzw-C.xyz;
-    vec4 result=vec4(0.);
-    for(int k=0;k<3;k++){
-      float p=mix(limits[k],limits[k+1],k==2?.32:.52);
-      float b=p*inversesqrt((1.-1./observer)*(1.+sq(p/observer)));
-      float x=columnFor(b-critical);
-      int c=int(x);
-      vec2 turn=mix(texelFetch(directions,ivec2(c,0),0).gb,
-                    texelFetch(directions,ivec2(c+1,0),0).gb,fract(x));
-      vec2 hit=orbit(x,phi,turn);
-      result+=w[k]*layer(hit,az,proj*b,grazing,.17,.009,0.);
-    }
-    return result;
-  }
-  void main(){
-    vec2 xy=gl_FragCoord.xy-(.5+pan)*resolution;
-    float unit=.186*min(resolution.y,resolution.x*.82)*zoom;
-    float pixel=critical/unit;
-    vec2 plane=rotate(-roll)*xy*pixel;
-    float dist=max(1.e-6,length(plane));
-    vec2 e=plane/dist;
-    float b=dist*inversesqrt((1.-1./observer)*(1.+sq(dist/observer)));
-    float x=clamp(columnFor(b-critical),0.,4094.9995);
-    vec3 endData=mix(texelFetch(directions,ivec2(int(x),0),0).rgb,
-                     texelFetch(directions,ivec2(int(x)+1,0),0).rgb,fract(x));
-    float esc=endData.x;
-    float si=sin(elevation), co=cos(elevation);
-    vec3 n=vec3(0.,si,co), tangent=vec3(e.x,co*e.y,-si*e.y);
-    vec3 sky=cosmos(n*cos(esc)+tangent*sin(esc),b,esc);
-    float flip=si<0.?-1.:1.;
-    float phi=atan(max(.00001,abs(si)),-co*e.y*flip);
-    float grazing=max(.00001,length(vec2(si,co*e.y)));
-    float az=atan(e.x*sin(phi),co*cos(phi)-si*e.y*sin(phi))+bearing;
-    float proj=-co*e.x, j=proj*b;
-    float da=pixel/max(.0001,dist)*abs(si)/sq(grazing);
-    vec4 acc=vec4(0.);
-    // In-plane sight lines need a radial integral. Intersect the
-    // Gaussian scale height directly on the near side of the disk.
-    float coplanar=1.-smoothstep(.004,.031,abs(si));
-    if (coplanar>0. && abs(plane.y)<1.5 && disk>.001) {
-      vec4 ribbon=vec4(0.);
-
-      for(int m=0;m<16;m++){
-        float ph=(float(m)+.5)*.123*min(1.,b/5.);
-        vec2 hit=orbit(x,ph,endData.yz);
-        if(hit.x<1./19.||hit.x>1./3.) continue;
-        float h=(si*cos(ph)+co*e.y*sin(ph))/.013;
-        float a=atan(e.x*sin(ph), co*cos(ph)-si*e.y*sin(ph))+bearing;
-        float weight=exp(-.5*h*h)*.24;
-        vec4 L=layer(hit,a,j,0.,.021,.012,h);
-        ribbon+=L*weight;
-
+  // The observed sky. Surface brightness is conserved by the lens. Points
+  // gain flux as their image grows, through the exact pixel footprint.
+  vec3 heavens(vec3 d,vec3 dx,vec3 dy) {
+    // Tilt the spin axis against the galactic plane.
+    const mat3 tilt=mat3(${Sky.tilt.flat().map(v=>v.toFixed(9)).join()});
+    d=tilt*d; dx=tilt*dx; dy=tilt*dy;
+    float blue=1./energy;
+    float span=max(length(dx),length(dy));
+    vec2 p=vec2(.5-atan(d.y,d.x)/TAU,.5-asin(clamp(d.z,-1.,1.))/PI);
+    float lod=max(0.,log2(span*float(textureSize(milky,0).x)/TAU));
+    vec3 light=cloud(p,lod)*1.25*sq(sq(blue));
+    float cells=float(textureSize(points,0).x), cell=1.7/cells;
+    float resolved=1.-smoothstep(.45,1.1,span*2.6/cell);
+    if (resolved>0.) {
+      float xx=dot(dx,dx),yy=dot(dy,dy),xy=dot(dx,dy);
+      float floorArea=sq(.10*pitch*pitch);
+      float det=max(xx*yy-xy*xy,floorArea);
+      float magnify=pitch*pitch/sqrt(det);
+      vec2 o=(octahedron(d)*.5+.5)*cells;
+      ivec2 base=ivec2(floor(o)), size=ivec2(int(cells));
+      vec3 stars=vec3(0.);
+      for (int j=-1;j<=1;j++) for (int i=-1;i<=1;i++) {
+        ivec2 c=base+ivec2(i,j);
+        // Cross an edge of the unfolded octahedron.
+        if (c.x<0) c=ivec2(-1-c.x,size.y-1-c.y);
+        if (c.x>=size.x) c=ivec2(2*size.x-1-c.x,size.y-1-c.y);
+        if (c.y<0) c=ivec2(size.x-1-c.x,-1-c.y);
+        if (c.y>=size.y) c=ivec2(size.x-1-c.x,2*size.y-1-c.y);
+        vec4 star=texelFetch(points,c,0);
+        if (star.b==0.) continue;
+        vec3 e=unfold((vec2(c)+star.rg)/cells*2.-1.)-d;
+        vec2 b=vec2(dot(dx,e),dot(dy,e));
+        vec2 z=vec2(yy*b.x-xy*b.y,xx*b.y-xy*b.x)/det;
+        float r2=dot(z,z);
+        if (r2>14.) continue;
+        float flux=exp2(1.993157-20.595976*star.b);
+        float T=2000.*exp(star.a*2.995732)*blue;
+        vec3 tint=blackbody(T);
+        stars+=tint/max(1.e-4,luma(tint))*flux*exp(-r2*1.05);
       }
-      ribbon.a=sat(ribbon.a*1.45);
-      acc=coplanar*ribbon;
+      // 4044 zero-magnitude stars per steradian is white in the diffuse map.
+      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))/(2.992*pitch*pitch*4044.);
     }
-    if(disk>.001){
-      for(int k=0;k<3;k++){
-        float center=phi;
-        vec2 hit=orbit(x,phi,endData.yz);
-        if(k==0 && hit.x>.045 && hit.x<.37){
-          float r=1./hit.x;
-          float speed=sqrt(.5*hit.x*hit.x*hit.x);
-          float delay=observer-r+log((observer-1.)/(r-1.))+hit.y;
-          vec2 uv0=vec2((az+.31*log(r/3.))/TAU,.5*log(r/3.));
-          vec4 field=current(uv0*vec2(4.,.45)+.37,vec2(.004,.009),t-delay,4.*speed,15.,.006);
-          float z=(.011*field.a+.008*field.r)*smoothstep(.045,.066,hit.x)*(1.-smoothstep(.317,.37,hit.x));
-          center=clamp(phi+z/max(.038,grazing),.0001,PI);
-          hit=orbit(x,center,endData.yz);
-        }
-        float u=hit.x;
-        float du=length(vec2(dFdx(u),dFdy(u)));
-        float dr=du/max(u,.05);
-        vec4 L=vec4(0.);
-        vec4 lim=bounds(phi);
-        float span=(lim.w-lim.x)/pixel;
-        if(k>0 && span<7. && dist>lim.x-2.*pixel && dist<lim.w+2.*pixel)
-          L=sliver(dist,lim,pixel,phi,az,proj,grazing);
-        if(k==0 || span>3.){
-          float halfAngle=asin(min(.92,.006/max(.011,grazing)));
-          float slope=sqrt(max(0.,1./(b*b)-u*u*(1.-u)))/max(u,.05);
-          float spread=halfAngle*slope;
-          float width=sqrt(.95*dr*dr+.016*spread*spread);
-          vec4 mid=layer(hit,az,j,grazing,width,da,0.);
-          // Three-point Gauss–Hermite quadrature on a vertical profile.
-          // The midplane uses a conical angular offset about the actual ray.
-          if(k==0 && quality>.25 && dist>lim.x-.85 && dist<lim.w+1.){
-            float dh=1.73205*halfAngle;
-            vec4 lo=layer(orbit(x,max(0.,center-dh),endData.yz),az+proj*dh,j,grazing,width*1.7,da,-1.73205);
-            vec4 hi=layer(orbit(x,center+dh,endData.yz),az-proj*dh,j,grazing,width*1.7,da,1.73205);
-            mid=(4.*mid+lo+hi)/6.;
-            float outer=dh*2.3;
-            vec4 top=layer(orbit(x,max(0.,center-outer),endData.yz),az+proj*outer,j,grazing,width*3.,da,-3.1);
-            vec4 bottom=layer(orbit(x,center+outer,endData.yz),az-proj*outer,j,grazing,width*3.,da,3.1);
-            mid.rgb+=.062*(top.rgb+bottom.rgb);
-            mid.a+=(1.-mid.a)*.035*(top.a+bottom.a);
+    return light*starlight*sky;
+  }
+
+  void main() {
+    vec2 pixel=gl_FragCoord.xy+jitter;
+    float angle=quality>.5 ? .125 : .17;
+    launch(pixel,angle);
+    // Interleaved gradient noise, shifted by the golden ratio every frame.
+    float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+frame*.61803399);
+    vec3 light=vec3(0.);
+    float through=1.;
+    bool out_=false;
+    vec3 direction=n;
+    vec4 mean=vec4(0.);
+    vec2 heading=vec2(0.);
+    float total=1.e-7;
+    float slab=3.6*ASPECT;
+    int cap=quality>.5 ? 16 : 8;
+    for (int i=0;i<150;i++) {
+      advance();
+      if (disk>.001 && max(u,u1)*RIM>1. && min(u,u1)*table.x<1.) {
+        float dz=n1.z-n.z, lo=0., hi=1.;
+        if (abs(dz)>1.e-5) {
+          float a=(-slab-n.z)/dz, b=(slab-n.z)/dz;
+          lo=sat(min(a,b)); hi=sat(max(a,b));
+        } else if (abs(n.z)>slab) hi=0.;
+        if (hi>lo) {
+          float across=abs(dz)*(hi-lo)/(ASPECT*(quality>.5 ? .46 : .8));
+          float along=(length(n1.xy-n.xy)+abs(log(max(u1,.004)/u)))*(hi-lo)/.055;
+          int count=clamp(int(ceil(max(across,along))),1,cap);
+          float dt=(hi-lo)/float(count);
+          for (int j=0;j<count;j++) {
+            float s=lo+dt*(float(j)+dither);
+            float x=hermite(u,w,u1,w1,s), y=mix(w,w1,s);
+            if (x*RIM<=1. || x*table.x>=1.) continue;
+            vec3 d=normalize(hermite(n,m,n1,m1,s));
+            float reach=h*dt*length(m)*.18;
+            vec4 trace;
+            vec4 g=sampleGas(x,y,d,mix(q,q1,s),h*dt,pitch*station*x+reach,trace);
+            float k=through*g.a;
+            light+=k*g.rgb;
+            through*=1.-g.a;
+            float weight=k*luma(g.rgb);
+            total+=weight;
+            mean+=weight*vec4(trace.x,trace.z,trace.w,0.);
+            heading+=weight*vec2(cos(trace.y),sin(trace.y));
           }
-          L=mix(L,mid,k==0?1.:smoothstep(3.,7.,span));
+          if (through<.004) break;
         }
-        acc+=(1.-acc.a)*L;
-        phi+=PI;
-        az+=PI;
       }
+      if (u1<=0.) {direction=escape(); out_=true; break;}
+      if (u1*outer>=.9995) break;
+      accept();
     }
-    color=packLight(sky*(1.-acc.a)+acc.rgb);
+    // Screen derivatives must be taken in uniform control flow.
+    vec3 dx=dFdx(direction), dy=dFdy(direction);
+    if (out_ && through>.004) light+=through*heavens(direction,dx,dy);
+
+    // Where was this light in the previous frame? Solve for the screen
+    // displacement that keeps the radius and advances the orbital phase.
+    mean/=total;
+    vec2 rx=vec2(dFdx(mean.x),dFdy(mean.x)), tx=vec2(dFdx(mean.y),dFdy(mean.y));
+    float hh=max(1.e-12,dot(heading,heading));
+    vec2 sx=dFdx(heading), sy=dFdy(heading);
+    vec2 px=vec2(heading.x*sx.y-heading.y*sx.x,heading.x*sy.y-heading.y*sy.x)/hh+mean.z*tx;
+    float phase=mean.z*drift-sweep, det=rx.x*px.y-rx.y*px.x;
+    vec2 flowed=abs(det)>1.e-9 ? vec2(rx.y,-rx.x)*phase/det : vec2(0.);
+    vec3 e=sweep*vec3(-direction.y,direction.x,0.);
+    float xx=dot(dx,dx),yy=dot(dy,dy),xy=dot(dx,dy),dd=xx*yy-xy*xy;
+    vec2 swept=dd>1.e-20 ? vec2(yy*dot(dx,e)-xy*dot(dy,e),xx*dot(dy,e)-xy*dot(dx,e))/dd : vec2(0.);
+    vec2 shiftPixels=total>1.e-5 ? flowed : swept;
+    float size=length(shiftPixels);
+    if (!(size<48.)) shiftPixels=vec2(0.);
+    color=vec4(min(light,vec3(6.e4)),1.);
+    motion=vec4(shiftPixels/resolution,1.-through,1.);
   }`;
 
-  const down=header+`
+  // Temporal reconstruction. Jittered samples accumulate on the output grid
+  // with a running weight in alpha. A still, paused view converges to a full
+  // supersampled integral. Moving light follows its own motion vector.
+  const resolve = header + `
+  uniform sampler2D current, vectors, past;
+  uniform vec2 resolution, jitter, pan, pan0;
+  uniform float roll, roll0, zoom, zoom0, cap, clip;
+  out vec4 color;
+  vec3 squash(vec3 c) {c/=1.+luma(c); return vec3(luma(c),c.r-c.b,c.g-.5*(c.r+c.b));}
+  vec3 expand(vec3 c) {
+    // Solve r=b+y, g=z+b+y/2 for the luma equation.
+    float b=c.x-.2126*c.y-.7152*(c.z+.5*c.y);
+    vec3 v=vec3(b+c.y,b+.5*c.y+c.z,b);
+    return max(vec3(0.),v/max(1.e-3,1.-luma(v)));
+  }
+  vec4 history(vec2 p) {
+    // Catmull-Rom in five taps keeps repeated resampling sharp.
+    vec2 size=vec2(textureSize(past,0)), x=p*size, c=floor(x-.5)+.5, f=x-c;
+    vec2 a=f*(-.5+f*(1.-.5*f)), b=1.+f*f*(-2.5+1.5*f), g=f*(.5+f*(2.-1.5*f)), d=f*f*(-.5+.5*f);
+    vec2 s=b+g, m=(c+g/s)/size, l=(c-1.)/size, r=(c+2.)/size;
+    vec4 v=textureLod(past,m,0.)*s.x*s.y;
+    float k=s.x*s.y;
+    v+=textureLod(past,vec2(m.x,l.y),0.)*s.x*a.y+textureLod(past,vec2(m.x,r.y),0.)*s.x*d.y;
+    v+=textureLod(past,vec2(l.x,m.y),0.)*a.x*s.y+textureLod(past,vec2(r.x,m.y),0.)*d.x*s.y;
+    k+=s.x*(a.y+d.y)+s.y*(a.x+d.x);
+    return max(vec4(0.),v/k);
+  }
+  void main() {
+    vec2 size=vec2(textureSize(current,0)), p=uv*size, ratio=resolution/size;
+    ivec2 base=ivec2(p), top=ivec2(size)-1;
+    vec3 sum=vec3(0.), mean=vec3(0.), square=vec3(0.);
+    float weight=0.;
+    for (int j=-1;j<=1;j++) for (int i=-1;i<=1;i++) {
+      ivec2 c=clamp(base+ivec2(i,j),ivec2(0),top);
+      vec3 s=texelFetch(current,c,0).rgb, v=squash(s);
+      vec2 d=(vec2(base+ivec2(i,j))+.5+jitter-p)*ratio;
+      float k=exp(-1.35*dot(d,d));
+      sum+=k*s; weight+=k;
+      mean+=v; square+=v*v;
+    }
+    mean/=9.;
+    vec3 spread=sqrt(max(vec3(0.),square/9.-mean*mean))*clip+.002;
+    // Undo changes of framing, which are exact maps of the image plane.
+    vec2 at=(uv-.5-pan)*resolution;
+    float turn=roll-roll0, c=cos(turn), s=sin(turn);
+    at=vec2(at.x*c+at.y*s,at.y*c-at.x*s)*zoom0/zoom;
+    vec2 old=at/resolution+.5+pan0+texelFetch(vectors,base,0).xy;
+    vec4 prior=vec4(0.);
+    if (all(greaterThan(old,vec2(0.))) && all(lessThan(old,vec2(1.)))) prior=history(old);
+    if (clip>0.) {
+      vec3 v=squash(prior.rgb), e=(v-mean)/spread;
+      float over=max(1.,max(abs(e.x),max(abs(e.y),abs(e.z))));
+      if (over>1.) prior.rgb=expand(mean+(v-mean)/over);
+    }
+    float trust=min(prior.a,cap);
+    float all_=trust+weight;
+    color=all_>1.e-5 ? vec4((prior.rgb*trust+sum)/all_,all_) : vec4(texelFetch(current,base,0).rgb,1.e-5);
+  }`;
+
+  // Scattering in the camera. Thirteen taps down, a tent back up.
+  const down = header + `
   uniform sampler2D source;
   uniform vec2 texel;
-  void main(){
-    vec2 d=texel*.86;
-    vec3 sum=light(source,uv)*4.;
-    sum+=light(source,uv+d)+light(source,uv-d);
-    d.x=-d.x;
-    sum+=light(source,uv+d)+light(source,uv-d);
-    color=packLight(sum*.125);
+  out vec4 color;
+  vec3 s(float x,float y) {return textureLod(source,uv+texel*vec2(x,y),0.).rgb;}
+  void main() {
+    vec3 c=s(0.,0.)*.125;
+    c+=(s(-2.,2.)+s(2.,2.)+s(-2.,-2.)+s(2.,-2.))*.03125;
+    c+=(s(0.,2.)+s(-2.,0.)+s(2.,0.)+s(0.,-2.))*.0625;
+    c+=(s(-1.,1.)+s(1.,1.)+s(-1.,-1.)+s(1.,-1.))*.125;
+    color=vec4(c,1.);
   }`;
-
-  // Reconstruct the PSF on successively finer lattices. This keeps
-  // the wide scattering kernel off the full-resolution critical path.
-  const up=header+`
-  uniform sampler2D source,coarse;
+  const up = header + `
+  uniform sampler2D source, coarse;
   uniform vec2 texel;
   uniform float gain;
-  void main(){
-    vec2 d=texel*.68;
-    vec3 sum=light(coarse,uv+d)+light(coarse,uv-d);
-    d.x=-d.x;
-    sum+=light(coarse,uv+d)+light(coarse,uv-d);
-    color=packLight(light(source,uv)*gain+(gain<.031?.0035:.25)*sum);
+  out vec4 color;
+  vec3 s(float x,float y) {return textureLod(coarse,uv+texel*vec2(x,y),0.).rgb;}
+  void main() {
+    vec3 c=s(0.,0.)*4.+(s(-1.,0.)+s(1.,0.)+s(0.,-1.)+s(0.,1.))*2.+s(-1.,-1.)+s(1.,-1.)+s(-1.,1.)+s(1.,1.);
+    color=vec4(mix(textureLod(source,uv,0.).rgb,c/16.,gain),1.);
   }`;
-  const finish=header+`
-  uniform sampler2D source,glow,wide;
-  uniform float bloom,exposure;
-  vec3 film(vec3 x) {
-    // A shared luminance shoulder preserves hue into warm highlights.
-    float lum=dot(x,vec3(.2126,.7152,.0722));
-    x*=.84+1.64/(1.+6.*lum);
-    x*=vec3(1.08,.94,.89);
-    vec3 y=x*(2.32*x+.023)/(x*(2.29*x+.67)+.15);
-    return pow(clamp(y,vec3(0.),vec3(1.)),vec3(.454545));
+
+  const finish = header + `
+  uniform sampler2D source, glow;
+  uniform float bloom, exposure;
+  out vec4 color;
+  // AgX display transform by Troy Sobotka, polynomial fit by Benjamin
+  // Wrensch. Bright saturated light rolls off to white as film does.
+  vec3 agx(vec3 v) {
+    const mat3 into=mat3(.842479062253094,.0423282422610123,.0423756549057051,
+      .0784335999999992,.878468636469772,.0784336,
+      .0792237451477643,.0791661274605434,.879142973793104);
+    const mat3 back=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,
+      -.0980208811401368,1.15190312990417,-.0980434501171241,
+      -.0990297440797205,-.0989611768448433,1.15107367264116);
+    v=clamp((log2(max(into*v,1.e-10))+12.47393)/16.5,0.,1.);
+    vec3 x=v*v, y=x*x;
+    v=15.5*y*x-40.14*y*v+31.96*y-6.868*x*v+.4298*x+.1191*v-.00232;
+    // A little contrast and saturation, comparable to a slide film.
+    v=pow(max(v,0.),vec3(1.22));
+    v=mix(vec3(luma(v)),v,1.22);
+    return clamp(back*v,0.,1.);
   }
-  void main(){
-    vec2 pix=1./vec2(textureSize(source,0));
-    vec3 c=light(source,uv);
-    vec3 v=c*.674+.0815*(light(source,uv+vec2(pix.x,0.))+light(source,uv-vec2(pix.x,0.))
-      +light(source,uv+vec2(0.,pix.y))+light(source,uv-vec2(0.,pix.y)));
-    vec3 blur=light(glow,uv);
-    vec3 flare=vec3(0.);
-    for(int i=1;i<=6;i++){
-      float f=float(i)/6.;
-      vec2 d=vec2(.14*f*f,0.);
-      flare+=(light(wide,uv-d)+light(wide,uv+d))*sq(1.-.9*f);
-    }
-    vec3 scattered=blur*vec3(1.70,1.02,.64)+.047*flare*vec3(1.,.76,.53);
-    v+=bloom*scattered*(.04+.96*smoothstep(.018,.177,scattered.r));
-    float vignette=1.-.76*dot(uv-.5,uv-.5);
-    vec3 pixel=film(v*exposure*vignette);
-    float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
-    pixel+=dither*(.005+.007*pixel.g);
-    color=vec4(pixel,1.);
+  void main() {
+    vec3 c=textureLod(source,uv,0.).rgb;
+    vec3 g=textureLod(glow,uv,0.).rgb;
+    c=mix(c,g,clamp(.075*bloom,0.,.5));
+    c*=exposure*(1.-.42*dot(uv-.5,uv-.5));
+    vec3 v=agx(c);
+    float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+    color=vec4(v+d/255.,1.);
   }`;
-  return {vertex,starVertex,starFragment,scene,down,up,finish};
+  return {vertex,volume,probe,scene,resolve,down,up,finish};
 })();
