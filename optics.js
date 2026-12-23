@@ -206,6 +206,7 @@ const Optics = (() => {
   layout(location=0) out vec4 color;
   layout(location=1) out vec4 motion;
   const float HEIGHT=${Kerr.HEIGHT.toFixed(5)};
+  const float SKIN=${(1.6*Kerr.HEIGHT).toFixed(5)};
   const float BAND=.40;
   // Radians of rotation before large, fine and finest eddies are replaced.
   const vec3 BIRTH=vec3(.55,.30,.18), LIFE=vec3(2.9,1.6,1.);
@@ -274,9 +275,7 @@ const Optics = (() => {
   // Emission, absorption and frequency shift at one point in the gas. The
   // photon number per phase-space cell I/nu^3 is invariant along the path,
   // so a black body at T is seen as an exact black body at g T.
-  vec4 sampleGas(float x,float y,vec3 d,vec2 regular,float path,float footprint,
-                 out vec4 trace) {
-    trace=vec4(0.);
+  vec4 sampleGas(float x,float y,vec3 d,vec2 regular,float path,float footprint) {
     float r=1./x;
     if (r>=RIM || r<=table.x) return vec4(0.);
     float lr=log(r), at=log(r/table.x)/table.y;
@@ -303,7 +302,6 @@ const Optics = (() => {
     float warm=sqrt(sqrt(.75*(min(above,5.)+.6667)));
     float heat=exp(.145*(.55*large.a+.78*large.g+.72*large.b+.42*fine.a+.82*fine.g+.74*wisp.g+.30*wisp.r)-.055);
     float kelvin=temperature*body.x*warm*heat*g*.93;
-    trace=vec4(r,phi,lag.y,flow.y);
     return vec4(blackbody(kelvin)*gain*disk,alpha*sat(disk*4.));
   }
 
@@ -398,9 +396,11 @@ const Optics = (() => {
     int rays=abs(margin())<1.1*pitch*station ? (quality>.5 ? 6 : 3) : 1;
     vec3 light=vec3(0.), direction=n;
     float open=0., clear=0.;
-    vec4 mean=vec4(0.);
-    vec2 heading=vec2(0.);
-    float total=1.e-7;
+    // Radius, light travel time and angular speed where the ray enters the
+    // brightest layer of gas. The sample points are random, this surface is not.
+    vec3 entry=vec3(0.), place=vec3(0.);
+    vec2 enter=vec2(0.), heading=vec2(0.);
+    float total=1.e-7, got=0., top=0.;
     float slab=3.4*HEIGHT;
     int cap=quality>.5 ? 26 : 13;
     for (int ray=0;ray<rays;ray++) {
@@ -420,6 +420,21 @@ const Optics = (() => {
         else if (a.y>0.) hi=a.x/(a.x-a.y);
         if (b.x<0.) lo=b.y<0. ? 2. : max(lo,b.x/(b.x-b.y));
         else if (b.y<0.) hi=min(hi,b.x/(b.x-b.y));
+        float face=n.z<0. ? -1. : 1.;
+        float from=face*n.z-SKIN*u, to=face*n1.z-SKIN*max(u1,0.);
+        if (ray==0 && from>0. && to<=0.) {
+          if (got>top) {top=got; place=entry; heading=enter;}
+          got=0.;
+          float s=from/(from-to);
+          for (int j=0;j<3;j++)
+            s=sat(s+(face*hermite(n.z,m.z,n1.z,m1.z,s)-SKIN*hermite(u,w,u1,w1,s))/(from-to));
+          float x=hermite(u,w,u1,w1,s);
+          vec3 d=hermite(n,m,n1,m1,s);
+          vec2 lag=clocks(mix(q,q1,s),x,mix(w,w1,s));
+          float phi=atan(d.y,d.x)-lag.x;
+          entry=vec3(1./x,lag.y,look(-log(x*table.x)/table.y,1).y);
+          enter=vec2(cos(phi),sin(phi));
+        }
         if (hi>lo) {
           float along=length(n1.xy-n.xy)+abs(log(max(u1,.004)/u)), dz=abs(n1.z-n.z);
           float s=lo;
@@ -436,15 +451,13 @@ const Optics = (() => {
             if (x*RIM<=1. || x*table.x>=1.) continue;
             vec3 d=normalize(hermite(n,m,n1,m1,at));
             float reach=h*dt*length(m)*.05;
-            vec4 trace;
-            vec4 g=sampleGas(x,y,d,mix(q,q1,at),h*dt,pitch*station*x+reach,trace);
+            vec4 g=sampleGas(x,y,d,mix(q,q1,at),h*dt,pitch*station*x+reach);
             float k=through*g.a;
             light+=k*g.rgb;
             through*=1.-g.a;
             float weight=k*luma(g.rgb);
             total+=weight;
-            mean+=weight*vec4(trace.x,trace.z,trace.w,0.);
-            heading+=weight*vec2(cos(trace.y),sin(trace.y));
+            if (ray==0) got+=weight;
             if (through<.004) break;
           }
           if (through<.004) break;
@@ -466,12 +479,11 @@ const Optics = (() => {
 
     // Where was this light in the previous frame? Solve for the screen
     // displacement that keeps the radius and advances the orbital phase.
-    mean/=total;
-    vec2 rx=vec2(dFdx(mean.x),dFdy(mean.x)), tx=vec2(dFdx(mean.y),dFdy(mean.y));
-    float hh=max(1.e-12,dot(heading,heading));
+    if (got>top) {place=entry; heading=enter;}
+    vec2 rx=vec2(dFdx(place.x),dFdy(place.x)), tx=vec2(dFdx(place.y),dFdy(place.y));
     vec2 sx=dFdx(heading), sy=dFdy(heading);
-    vec2 px=vec2(heading.x*sx.y-heading.y*sx.x,heading.x*sy.y-heading.y*sy.x)/hh+mean.z*tx;
-    float phase=mean.z*drift-sweep, det=rx.x*px.y-rx.y*px.x;
+    vec2 px=vec2(heading.x*sx.y-heading.y*sx.x,heading.x*sy.y-heading.y*sy.x)+place.z*tx;
+    float phase=place.z*drift-sweep, det=rx.x*px.y-rx.y*px.x;
     vec2 flowed=abs(det)>1.e-9 ? vec2(rx.y,-rx.x)*phase/det : vec2(0.);
     vec3 e=sweep*vec3(-direction.y,direction.x,0.);
     float xx=dot(dx,dx),yy=dot(dy,dy),xy=dot(dx,dy),dd=xx*yy-xy*xy;
