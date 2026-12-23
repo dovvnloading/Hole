@@ -541,7 +541,15 @@ const Optics = (() => {
     vec2 at=(uv-.5-pan)*resolution;
     float turn=roll-roll0, c=cos(turn), s=sin(turn);
     at=vec2(at.x*c+at.y*s,at.y*c-at.x*s)*zoom0/zoom;
-    vec2 old=at/resolution+.5+pan0+texelFetch(vectors,base,0).xy;
+    // Derivatives are constant over blocks of two pixels. Smooth the vectors,
+    // but not across the edge of a layer.
+    vec2 move=texelFetch(vectors,base,0).xy, near=move;
+    float share=1.;
+    for (int j=-1;j<=1;j+=2) for (int i=-1;i<=1;i+=2) {
+      vec2 v=textureLod(vectors,(vec2(base)+.5+vec2(i,j))/size,0.).xy, d=(v-near)*resolution;
+      if (dot(d,d)<2.) {move+=v; share+=1.;}
+    }
+    vec2 old=at/resolution+.5+pan0+move/share;
     vec4 prior=vec4(0.);
     if (all(greaterThan(old,vec2(0.))) && all(lessThan(old,vec2(1.)))) prior=history(old);
     if (clip>0.) {
@@ -596,7 +604,7 @@ const Optics = (() => {
     // Light scattered in the lens glows around the highlights. The faint
     // veil it leaves over the rest of the frame is dropped, so black is black.
     float veil=luma(g);
-    c+=.13*bloom*veil/((veil+.22)*(1.+veil))*g*vec3(1.45,1.,.66);
+    c+=.15*bloom*veil/((veil+.22)*(1.+2.*veil))*g*vec3(1.45,1.,.66);
     c*=exposure*(1.-.6*dot(uv-.5,uv-.5));
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     vec3 v=film(c);

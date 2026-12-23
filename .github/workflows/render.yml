@@ -19,9 +19,9 @@ jobs:
         include:
           - {name: Metal, os: macos-15, id: metal, parts: 'check rate stills:0/1'}
           - {name: Direct3D 11, os: windows-2025, id: d3d11, parts: smoke}
-          - {name: Preview 1, os: windows-2025, id: p1, parts: 'size:1920x1080 rest:9 stills:1/14'}
+          - {name: Preview 9, os: windows-2025, id: p9, parts: 'size:1280x720 rest:9 stills:9/14'}
           - {name: Preview 5, os: windows-2025, id: p5, parts: 'size:1280x720 rest:9 stills:5/14'}
-          - {name: Preview 13, os: windows-2025, id: p13, parts: 'size:960x540 stills:13/14'}
+          - {name: Preview 7, os: windows-2025, id: p7, parts: 'size:1280x720 rest:9 stills:7/14'}
           - {name: Preview 0, os: windows-2025, id: p0, parts: 'size:960x540 stills:0/14'}
           - {name: Hero, os: windows-2025, id: hero, parts: hero}
     runs-on: ${{ matrix.os }}
