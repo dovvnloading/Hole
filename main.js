@@ -29,6 +29,7 @@
   let field, probing = false, probeX = .5, probeY = .20;
   let opened, timer, raf = 0, last = 0, dirty = true, capturing = false;
   let scale = 1, frameCost = 17, samples = 0;
+  let slowFrames = 0, overloaded = false;
   const pointers = new Map();
 
   function notify(message, duration = 2200) {
@@ -67,6 +68,13 @@
     }
     $('view').querySelector('use').setAttribute('href','#' + view);
     $('view').querySelector('span').textContent = views[view];
+    const pan = mode === 'drag';
+    $('dragHint').textContent = pan ? 'Drag to pan' : 'Drag to orbit';
+    $('panHint').textContent = pan ? 'Arrows to orbit' : 'Shift-drag to pan';
+    $('touchHint').textContent = pan ? 'Drag to pan · Pinch to zoom' : 'Drag to orbit · Two fingers to pan or zoom';
+    canvas.setAttribute('aria-label', pan
+      ? 'Black hole. Drag to pan. Arrow keys to orbit. Scroll or pinch to zoom.'
+      : 'Black hole. Drag or use arrow keys to orbit. Shift-drag or use two fingers to pan. Scroll or pinch to zoom.');
     markChoices('views', view);
     request();
   }
@@ -184,7 +192,9 @@
   function setQuality(value) {
     quality = value;
     scale = 1;
-    samples = 0;
+    samples = slowFrames = 0;
+    overloaded = false;
+    frameCost = 17;
     for (const item of all('[data-quality]')) item.setAttribute('aria-pressed', item.dataset.quality === value);
     request();
   }
@@ -244,7 +254,7 @@
   document.addEventListener('webkitfullscreenchange',updateFull);
 
   function getScene() {
-    return {...light, t:time, zoom:lens.zoom, pan:[lens.panX,lens.panY], elevation:lens.elevation*rad,
+    return {...light, preview:0, t:time, zoom:lens.zoom, pan:[lens.panX,lens.panY], elevation:lens.elevation*rad,
       bearing:lens.bearing*rad, roll:lens.roll*rad};
   }
   function dimensions(photo, moving = false) {
@@ -256,7 +266,7 @@
     if (quality === 'high') { dpr = Math.max(1.35,ratio); pixels = 4800000; }
     if (quality === 'auto' && (running || moving)) {
       dpr *= scale;
-      if (renderer.software) pixels = moving ? 128000 : 720000;
+      if (renderer.software || overloaded) pixels = moving ? 118000 : overloaded ? 500000 : 720000;
       else pixels *= scale * scale;
     }
     if (photo) { dpr = 3600 / Math.max(w,h); pixels = 8200000; }
@@ -270,22 +280,26 @@
     $('capture').disabled = true;
     notify('Rendering photograph…', 8000);
     const [w,h] = dimensions(true);
+    const save = blob => {
+      if (blob) {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'HOLE-' + new Date().toISOString().replace(/[:.]/g,'-') + '.png';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href),60000);
+        notify('Photo captured · ' + w + ' × ' + h);
+      } else notify('Unable to save the photo');
+      capturing = false;
+      $('capture').disabled = false;
+    };
     try {
-      renderer.draw(w,h,getScene());
-      canvas.toBlob(blob => {
-        if (blob) {
-          const link = document.createElement('a');
-          link.href = URL.createObjectURL(blob);
-          link.download = 'HOLE-' + new Date().toISOString().replace(/[:.]/g,'-') + '.png';
-          document.body.append(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(link.href),60000);
-          notify('Photo captured · ' + w + ' × ' + h);
-        } else notify('Unable to save the photo');
-        capturing = false;
-        $('capture').disabled = false;
-      }, 'image/png');
+      if (renderer.photo) renderer.photo(w,h,getScene(),save);
+      else {
+        renderer.draw(w,h,getScene());
+        canvas.toBlob(save, 'image/png');
+      }
     } catch {
       notify('Unable to capture at this resolution');
       capturing = false;
@@ -480,6 +494,18 @@
     dirty = true;
     if (renderer && !raf && !document.hidden) raf = requestAnimationFrame(tick);
   }
+  function measureCost(ms) {
+    if (quality !== 'auto' || !running || capturing || document.hidden || ms <= 0) return;
+    slowFrames = ms > 105 ? slowFrames + 1 : 0;
+    if (slowFrames === 4) overloaded = true;
+    frameCost += (Math.min(ms,180)-frameCost)*.12;
+    if (++samples >= 45) {
+      if (frameCost > 29) scale = Math.max(.57,scale-.13);
+      else if (frameCost < 18) scale = Math.min(1,scale+.08);
+      if (frameCost < 35) overloaded = false;
+      samples = 0;
+    }
+  }
   function tick(now) {
     raf = 0;
     const elapsed = last ? now-last : 16.7;
@@ -508,19 +534,20 @@
     if (dirty || moving || !running) updateReadout();
     dirty = false;
 
-    // Auto quality responds slowly to sustained frame cost, never to a single
-    // stalled tab or a photo export. Pausing restores a full-resolution still.
-    if (quality === 'auto' && running && !capturing && elapsed > 0 && elapsed < 250) {
-      frameCost += (elapsed-frameCost)*.12;
-      if (++samples >= 55) {
-        if (frameCost > 29) scale = Math.max(.57,scale-.13);
-        else if (frameCost < 18) scale = Math.min(1,scale+.08);
-        samples = 0;
+    // At most one frame in flight. Pointer input keeps updating the camera
+    // while the GPU works, so the next frame uses the most recent pose.
+    const pending = renderer.busy || (renderer.photo && capturing);
+    if (!pending) {
+      const scene = getScene();
+      const adaptive = quality === 'auto' && (overloaded || renderer.software);
+      if (moving && (adaptive || quality === 'low')) scene.preview = 1;
+      renderer.draw(...dimensions(false,moving),scene);
+      if (!renderer.threaded) {
+        canvas.classList.add('ready');
+        if (!moving) measureCost(elapsed);
       }
     }
-    renderer.draw(...dimensions(false,moving),getScene());
-    canvas.classList.add('ready');
-    if (running || moving) raf = requestAnimationFrame(tick);
+    if (running || moving || pending) raf = requestAnimationFrame(tick);
     else last = 0;
   }
 
@@ -531,8 +558,73 @@
       raf = last = 0;
     } else request();
   });
+  // A separate offscreen surface allows a failed worker or unsupported
+  // graphics context to fall back without stranding the visible canvas.
+  function startWorker() {
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' ||
+        location.protocol === 'file:' || !OffscreenCanvas.prototype.transferToImageBitmap ||
+        !OffscreenCanvas.prototype.convertToBlob) return false;
+    let worker, targetCanvas, save, submitted, wasPreview;
+    try { worker = new Worker('worker.js?v=3'); }
+    catch { return false; }
+    function fallback() {
+      if (!worker) return;
+      worker.terminate();
+      worker = null;
+      if (save) save(null);
+      cancelAnimationFrame(raf);
+      raf = last = 0;
+      pointers.clear();
+      const replacement = canvas.cloneNode();
+      canvas.replaceWith(replacement);
+      canvas = replacement;
+      canvas.classList.remove('ready','drag','panning');
+      renderer = null;
+      direct();
+    }
+    worker.onerror = fallback;
+    worker.onmessage = ({data}) => {
+      if (!worker) return;
+      if (data.type === 'ready') {
+        targetCanvas = canvas.getContext('bitmaprenderer');
+        if (!targetCanvas) return fallback();
+        renderer = {
+          threaded:true, software:data.software, max:data.max, busy:false,
+          draw(w,h,scene) {
+            this.busy = true;
+            submitted = performance.now();
+            wasPreview = scene.preview;
+            worker.postMessage({type:'draw',w,h,scene});
+          },
+          photo(w,h,scene,callback) {
+            save = callback;
+            worker.postMessage({type:'photo',w,h,scene});
+          }
+        };
+        gestures();
+        updateMotion();
+      } else if (data.type === 'frame') {
+        const frame = data.frame;
+        if (canvas.width !== frame.width) canvas.width = frame.width;
+        if (canvas.height !== frame.height) canvas.height = frame.height;
+        targetCanvas.transferFromImageBitmap(frame);
+        canvas.classList.add('ready');
+        renderer.busy = false;
+        if (!wasPreview) measureCost(performance.now()-submitted);
+      } else if (data.type === 'photo') {
+        save(data.blob);
+        save = null;
+        request();
+      } else fallback();
+    };
+    worker.postMessage({type:'init',field});
+    return true;
+  }
   function initialize() {
     field = Field.trace();
+    if (!startWorker()) direct();
+  }
+  function direct() {
     try { renderer = makeRenderer(canvas,field); }
     catch (error) { console.warn('Switching to software rendering',error); }
     if (!renderer) {

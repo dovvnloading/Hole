@@ -187,3 +187,46 @@ test('the Lean dependency audit covers every theorem', () => {
   assert.deepEqual(audited,names);
   assert.ok(names.length>=25);
 });
+
+test('the rendering worker can resolve all scripts under the Pages project path', async () => {
+  const script=read('main.js').match(/new Worker\('([^']+)'\)/)[1];
+  const files=[];
+  const sent=[];
+  const fakeFrame={width:800,height:600};
+  class Surface {
+    addEventListener() {}
+    transferToImageBitmap(){return fakeFrame;}
+    async convertToBlob(){return 'image/png';}
+  }
+  const context=vm.createContext({
+    self:{},OffscreenCanvas:Surface,postMessage:m=>sent.push(m),
+    importScripts(...paths){
+      for(const url of paths){
+        assert.match(url,/^\w+\.js\?v=\d+$/);
+        assert.ok(read('index.html').includes('src="'+url+'"'));
+        files.push(url.split('?')[0]);
+        vm.runInContext(read(files.at(-1)),context);
+      }
+    }
+  });
+  assert.match(script,/^worker\.js\?v=\d+$/);
+  vm.runInContext(read(script.split('?')[0]),context);
+  assert.deepEqual(files,['field.js','optics.js','renderer.js']);
+  assert.equal(vm.runInContext('typeof Field.trace',context),'function');
+  assert.equal(vm.runInContext('typeof Optics.scene',context),'string');
+  assert.equal(typeof context.makeRenderer,'function');
+
+  const draws=[];
+  context.makeRenderer=()=>({draw:(...data)=>draws.push(data),max:4096,software:false});
+  const send=type=>context.self.onmessage({data:{type,w:800,h:600,scene:{t:1}}});
+  await send('init');
+  await send('draw');
+  await send('photo');
+  assert.deepEqual(sent.map(m=>m.type),['ready','frame','photo']);
+  assert.equal(sent[1].frame,fakeFrame);
+  assert.equal(sent[2].blob,'image/png');
+  assert.deepEqual(draws[0],[800,600,{t:1}]);
+  context.makeRenderer=()=>null;
+  await send('init');
+  assert.equal(sent.at(-1).type,'fallback');
+});

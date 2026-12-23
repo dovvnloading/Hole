@@ -146,7 +146,7 @@ const Optics = (() => {
   const scene = header + `
   uniform sampler2D orbits, directions, grain, stars, material, spectral, dustMap;
   uniform vec2 resolution, pan;
-  uniform float t, elevation, bearing, roll, zoom, disk, temperature, starlight;
+  uniform float t, elevation, bearing, roll, zoom, disk, temperature, starlight, preview;
   const float critical = 2.59807621135;
   const float observer = 48.;
   const float axisScale = ${4095/Field.range};
@@ -286,7 +286,7 @@ const Optics = (() => {
         vec4 l=sheet(hit,az,j,grazing,lod);
         // Resolve the subpixel higher-order band across the ray's
         // radial footprint, where adjacent rays can make different turns.
-        if (layer>0 && abs(q)<.055 && abs(q)<3.*critical/unit) {
+        if (preview<.5 && layer>0 && abs(q)<.055 && abs(q)<3.*critical/unit) {
           vec4 sum=vec4(0.);
           for (int tap=0;tap<6;tap++) {
             float dq=q+((float(tap)+.5)/6.-.5)*critical/unit;
@@ -299,7 +299,7 @@ const Optics = (() => {
         }
         // Finite scale height. The corona has a broader, cooler spectrum
         // and extends slightly above and below the disk midplane.
-        if (layer<2 && grazing>.016) {
+        if (preview<.5 && layer<2 && grazing>.016) {
           float dh=asin(.008/max(grazing,.031));
           vec2 h1=orbit(x,max(0.,phi-dh),turn);
           vec2 h2=orbit(x,phi+dh,turn);
@@ -334,10 +334,11 @@ const Optics = (() => {
 
   const finish = header + `
   uniform sampler2D source, b0, b1, b2, b3, b4, b5, b6;
-  uniform float bloom, exposure;
+  uniform float bloom, exposure, preview;
   uniform vec2 resolution;
 
   vec3 tent(sampler2D m,vec2 p) {
+    if (preview>.5) return light(m,p);
     vec2 d=.62/vec2(textureSize(m,0));
     vec3 a=light(m,p+d)+light(m,p-d);
     d.x=-d.x;
@@ -352,7 +353,7 @@ const Optics = (() => {
     vec3 scatter=.056*tent(b0,uv)+.049*tent(b1,uv)+.053*tent(b2,uv)
                 +.075*tent(b3,uv)+.086*tent(b4,uv)+.052*tent(b5,uv)+.024*tent(b6,uv);
     vec3 flare=vec3(0.);
-    for(int i=1;i<=8;i++){
+    if (preview<.5) for(int i=1;i<=8;i++){
       float f=float(i)/8.;
       vec2 d=vec2(.152*f*f,0.);
       flare+=(light(b3,uv-d)+light(b3,uv+d))*sq(1.-.93*f);

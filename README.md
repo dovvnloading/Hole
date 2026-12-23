@@ -28,7 +28,7 @@ Drag upward to look down on the disk. Then move just below its plane and watch t
 
 The default **1×** speed advances one simulated hour per second. Choose **Real time** for one second of Schwarzschild coordinate time per second of playback. Playback suspends while the tab is hidden. The simulation starts paused for browsers that request reduced motion. Sound is optional, synthesized locally, and initially muted.
 
-**Auto** adjusts resolution under load. Pause for a sharper still, select **High** for more detail, or switch to **Eco** on a slower device. The first frame shown during startup is an image captured from the renderer. The running scene is generated locally.
+**Auto** adjusts resolution under load. On slower devices, dragging temporarily reduces the number of stars and lighting samples. These return as the camera settles. Pause for a sharper still, select **High** for more detail, or switch to **Eco** on a slower device. The first frame shown during startup is an image captured from the renderer. The running scene is generated locally.
 
 ## The model
 
@@ -36,7 +36,7 @@ The simulation uses a non-spinning Schwarzschild black hole of 100 million solar
 
 - [Light paths](./field.js) use a fourth-order Runge–Kutta integrator, with dense sampling near the photon sphere. The solver tabulates inverse radius and the residual travel time for both legs of a turning ray.
 - [WebGL optics](./optics.js) trace up to three disk crossings. Each crossing sees the rotating gas at its emission time. The renderer uses a relativistic thin-disk flux profile, blackbody spectra, Doppler and gravitational frequency shifts, and two images of point stars. It samples the narrow higher-order band across a pixel before adding lens scatter and tone mapping.
-- [The browser renderer](./renderer.js) uses WebGL 2. The [Canvas fallback](./software.js) shares the orbit and spectrum tables and simplifies filtering, gas structure, stars and glow.
+- [The browser renderer](./renderer.js) uses WebGL 2. Where supported, a [worker](./worker.js) renders off the input thread with a single frame in flight. The [Canvas fallback](./software.js) shares the orbit and spectrum tables and simplifies filtering, gas structure, stars and glow.
 - [The camera and inspector](./main.js) use the same projection. The inspector reports the first emitting midplane intersection. Its measurements exclude texture, transparency, finite disk thickness and post-processing.
 
 The [mathematical notes and Lean project](./formal/) cover 25 theorems about the real-valued equations and their assumptions. The JavaScript integrator, floating-point GPU operations and resulting images are outside the formal proof. Rotation of the spacetime, magnetohydrodynamics and a full radiative transfer calculation are outside this model.

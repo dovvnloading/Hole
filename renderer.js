@@ -159,9 +159,11 @@ function makeRenderer(canvas, field) {
   function draw(w, h, state) {
     resize(w, h);
     const uniforms = {...state,resolution:[w,h]};
-    const skyKey = [state.elevation,state.bearing,state.roll,state.zoom,...state.pan].join(',');
+    const skyKey = [state.elevation,state.bearing,state.roll,state.zoom,...state.pan,state.preview].join(',');
     if (skyKey !== cachedSky) {
-      pass(points,starBuffer,{projection},uniforms, software ? 144000 : 284000);
+      // Slow devices see a stable subset of the point sources during
+      // interaction. Restore the complete field on the settling frame.
+      pass(points,starBuffer,{projection},uniforms, state.preview ? 16000 : software ? 144000 : 284000);
       cachedSky = skyKey;
     }
     pass(scene, levels[0], maps, uniforms);
@@ -169,7 +171,7 @@ function makeRenderer(canvas, field) {
       const last = levels[i-1];
       pass(down, levels[i], {source:last.tex}, {texel:[1 / last.w,1 / last.h]});
     }
-    pass(finish, null, outputs, {bloom:state.bloom, exposure:state.exposure});
+    pass(finish, null, outputs, {bloom:state.bloom, exposure:state.exposure, preview:state.preview || 0});
   }
   return {draw, software, max: Math.min(4096, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE))};
 }
