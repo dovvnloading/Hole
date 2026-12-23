@@ -38,14 +38,17 @@ async function makePortable(canvas,maps) {
   const pool=[], lines=[], frames=[];
   const step=Math.max(3,Math.min(navigator.deviceMemory<=4?4:7,navigator.hardwareConcurrency||5));
   // Two consecutive physical samples can be presented across the display
-  // refreshes between them. Never blend different camera projections.
+  // refreshes between them. Manual view changes are never blended.
   const layer=document.createElement('canvas');
   layer.className='exposure';
   layer.setAttribute('aria-hidden','true');
   canvas.after(layer);
-  let prior,front=0,stamp=0,animation;
+  let prior,front=0,stamp=0;
+  const transitions=[];
+  function interrupt(){while(transitions.length)transitions.pop().cancel();}
   function align(view){
     if(!prior)return;
+    interrupt();
     const dx=view.panX,dy=view.panY,r=view.zoom/prior.zoom;
     const a=prior.roll-view.roll*Math.PI/180;
     const w=innerWidth,h=innerHeight;
@@ -59,20 +62,29 @@ async function makePortable(canvas,maps) {
     const now=performance.now(),dt=now-stamp;
     const old=front;
     front=Number(frame===layer);
-    animation?.cancel();
-    layer.style.opacity=String(front);
-    // Linear temporal reconstruction for fixed-camera gas. A pause,
-    // seek, lighting change or any move displays the new sample directly.
-    if(same && scene.shutter && scene.t>prior.t && dt>27 && dt<190 && layer.animate) {
-      animation=layer.animate([{opacity:old},{opacity:front}],{
-        duration:Math.min(110,dt*.93),easing:'linear'
-      });
-    }
+    interrupt();
     canvas.style.transform=layer.style.transform='';
+    layer.style.opacity=String(front);
+    if(same && scene.shutter && scene.t>prior.t && dt>27 && dt<240 && layer.animate) {
+      // Compensate the lens motion before temporally filtering successive
+      // exposure samples. Focal-length changes are exact similarities
+      // about the off-axis principal point. Only small observer-angle
+      // steps are eligible. Never delay direct manipulation.
+      const timing={duration:Math.min(180,dt*.94),easing:'linear'};
+      if(scene.tracking){
+        const x=(.5+scene.pan[0])*innerWidth,y=(.5-scene.pan[1])*innerHeight;
+        const zoom=scene.zoom/prior.zoom, roll=prior.roll-scene.roll;
+        const at=(ratio,angle)=>({transform:'translate('+x+'px,'+y+'px) rotate('+angle+'rad) scale('+ratio+') translate('+(-x)+'px,'+(-y)+'px)'});
+        transitions.push((old?layer:canvas).animate([at(1,0),at(zoom,roll)],timing));
+        transitions.push(frame.animate([at(1/zoom,-roll),at(1,0)],timing));
+      }
+      transitions.push(layer.animate([{opacity:old},{opacity:front}],timing));
+    }
     prior=scene;
     stamp=now;
   }
   function dispose(){
+    interrupt();
     layer.remove();
     canvas.style.transform="";
     for (const worker of pool) worker.terminate();
@@ -96,8 +108,13 @@ async function makePortable(canvas,maps) {
     let same=false;
     const display=surface===canvas;
     if(display && prior) {
-      same=canvas.width===w && canvas.height===h && prior.pan[0]===scene.pan[0] && prior.pan[1]===scene.pan[1] &&
-        ['elevation','bearing','zoom','roll','disk','starlight','temperature','exposure','bloom','bundles'].every(k=>prior[k]===scene[k]);
+      const tracking=scene.tracking && prior.tracking && Math.abs(scene.elevation-prior.elevation)<.002 &&
+        Math.abs(scene.bearing-prior.bearing)<.008 && Math.abs(scene.roll-prior.roll)<.002 &&
+        Math.abs(scene.zoom/prior.zoom-1)<.004;
+      const unchanged=['elevation','bearing','zoom','roll'].every(k=>prior[k]===scene[k]);
+      same=(tracking||unchanged) && canvas.width===w && canvas.height===h &&
+        prior.pan[0]===scene.pan[0] && prior.pan[1]===scene.pan[1] &&
+        ['disk','starlight','temperature','exposure','bloom','bundles'].every(k=>prior[k]===scene[k]);
       if(same && !front)surface=layer;
     }
     if(surface.width!==w)surface.width=w;

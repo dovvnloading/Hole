@@ -257,7 +257,7 @@
 
   function getScene() {
     const shutter=running ? .5*speed*3600/Field.unitSeconds*exposureTime : 0;
-    return {...light,bundles:quality==='low',quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
+    return {...light,tracking:mode==='auto' && !probing,bundles:quality==='low',quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
       pan:[lens.panX,lens.panY],elevation:lens.elevation*rad,bearing:lens.bearing*rad,roll:lens.roll*rad};
   }
   // The drawing buffer is independent of gestures, animation and load.
