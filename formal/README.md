@@ -35,7 +35,7 @@ The capture theorem holds for every spin up to the extremal one and every ray wi
 
 ### Outside the proof
 
-These results concern real numbers. They do not cover rounding, the finite steps of the integrator, the GPU or the final image. The [numerical tests](../test/kerr.test.cjs) address those by comparison with an independent solver. The Lean definitions were matched to the JavaScript and GLSL by hand. The link between Hamilton's equations in Mino time and affinely parametrized geodesics is taken from the literature. The torque at the inner edge, the thickness of the gas, its turbulence, the grey atmosphere and the film response are modeling choices.
+These results concern real numbers. They do not cover rounding, the finite steps of the integrator, the GPU or the final image. The [numerical tests](../test/kerr.test.cjs) address those by comparison with an independent solver. A [test](../test/kerr.test.cjs) compares the definitions for the camera, the orbits and the fall with the JavaScript. The others, including `margin` in the shader, were matched by hand. The link between Hamilton's equations in Mino time and affinely parametrized geodesics is taken from the literature. The torque at the inner edge, the thickness of the gas, its turbulence, the grey atmosphere and the film response are modeling choices.
 
 ## The non-spinning black hole
 

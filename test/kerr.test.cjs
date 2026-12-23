@@ -235,3 +235,37 @@ test('the sky grid is complete and its frame is orthonormal',()=>{
     assert.ok(off<.002,'Sirius moved by '+off+' in grid '+size);
   });
 });
+
+// The definitions of formal/Kerr.lean, with x = √r for circular orbits.
+test('the solver evaluates the formulas proved in Lean',()=>{
+  const {sqrt,cbrt,cos,sin}=Math;
+  const norm2=(a,x)=>1-3/x**2+2*a/x**3;
+  const orbitEnergy=(a,x)=>(1-2/x**2+a/x**3)/sqrt(norm2(a,x));
+  const orbitMomentum=(a,x)=>x*(1-2*a/x**3+a*a/x**4)/sqrt(norm2(a,x));
+  const W=(a,l,e,u)=>(1+(a*a-a*l)*u*u)**2-u*u*(1-2*u+a*a*u*u)*(e+(l-a)**2);
+  const fall=(a,E,L,r)=>(E*(r*r+a*a)-a*L)**2-(r*r-2*r+a*a)*(r*r+(L-a*E)**2);
+  for (const a of [-.998,-.5,-.1,.1,.5,.9,.998]) {
+    const p=1+cbrt(1-a*a)*(cbrt(1+a)+cbrt(1-a)), q=sqrt(3*a*a+p*p);
+    const edge=3+q-(a<0?-1:1)*sqrt((3-p)*(3+p+2*q)), x=sqrt(edge);
+    near(Kerr.isco(a),edge,1e-12);
+    near(x**4-6*x*x+8*a*x-3*a*a,0,1e-11);
+    near(Kerr.inner(a),a*a/(1+sqrt(1-a*a)),1e-12);
+    for (const r of [edge*1.01,12,30]) {
+      const o=Kerr.circular(r,a), y=sqrt(r);
+      near(o.energy,orbitEnergy(a,y),1e-12);
+      near(o.momentum,orbitMomentum(a,y),1e-12);
+      near(o.ut,(1+a/y**3)/sqrt(norm2(a,y)),1e-12);
+      near(o.omega,1/(y**3+a),1e-12);
+    }
+    const E=orbitEnergy(a,x), L=orbitMomentum(a,x), h=Kerr.horizon(a);
+    for (const f of [.95,.7]) {
+      const r=h+(edge-h)*f, v=Kerr.flow(r,a);
+      near(v.ur*v.ur*r**4,fall(a,E,L,r),1e-9);
+    }
+    for (let k=0;k<40;k++) {
+      const t=k*.03, ray=Kerr.launch({spin:a,distance:96,elevation:.09+t,bearing:.3},
+        [cos(t),sin(t)*cos(k),sin(t)*sin(k)]);
+      near(ray.w**2,W(a,ray.lam,ray.eta,ray.u),1e-12);
+    }
+  }
+});
