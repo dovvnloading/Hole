@@ -165,7 +165,7 @@ test('zero spin reproduces the Schwarzschild ray atlas',()=>{
   const table=Field.trace();
   const s={elevation:.09,roll:.1,bearing:0,zoom:1,pan:[.02,.01],temperature:4800};
   let checked=0;
-  for (const [x,y] of [[500,168],[300,430],[820,470],[610,600],[180,410],[420,250]]) {
+  for (const [x,y] of [[500,168],[300,430],[820,470],[610,600],[180,410],[420,250],[560,200],[380,300],[250,360],[640,280]]) {
     const old=Field.inspect(table,s,1000,800,x,y), now=Kerr.inspect({...s,spin:0,distance:96},1000,800,x,y);
     assert.equal(old.criticality,now.criticality);
     for (const hit of old.hits) {

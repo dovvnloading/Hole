@@ -219,8 +219,8 @@ const Optics = (() => {
      differential rotation winds every eddy into a trailing filament. Rings
      and generations cross-fade with constant variance. */
   void turbulence(float lr,float phi,vec4 flow,float zeta,float clock,float footprint,
-                  out vec4 large,out vec4 fine) {
-    large=fine=vec4(0.);
+                  out vec4 large,out vec4 fine,out vec4 wisp) {
+    large=fine=wisp=vec4(0.);
     float norm=1.e-6, s=lr/BAND, ring=floor(s), f=s-ring;
     f=f*f*(3.-2.*f);
     for (int i=0;i<4;i++) {
@@ -237,16 +237,18 @@ const Optics = (() => {
       // Trace the element back to where it was when the eddy formed.
       float angle=(phi-flow.y*time)/TAU;
       float radius=lr+min(1.6,flow.z*time);
-      float wind=length(vec2(1.,1.5*flow.y*time));
-      vec3 p=vec3(angle*3.,radius*.62,zeta*.050);
-      vec3 d=vec3(angle*14.,radius*2.7,zeta*.16);
+      // Winding compresses an eddy across the filament but not along it.
+      // Split the difference, and leave the rest to supersampling.
+      float wind=sqrt(length(vec2(1.,1.5*flow.y*time)));
       float lod=log2(footprint*wind*128.);
-      large+=weight*(textureLod(gas,p+seed,max(0.,lod-.9))-.5);
-      fine+=weight*(textureLod(gas,d+seed.yzx,max(0.,lod+1.25))-.5);
+      large+=weight*(textureLod(gas,vec3(angle,radius*.47,zeta*.045)+seed,max(0.,lod-1.6))-.5);
+      fine+=weight*(textureLod(gas,vec3(angle*5.,radius*1.55,zeta*.11)+seed.yzx,max(0.,lod+.2))-.5);
+      if (lod<3.4) wisp+=weight*(1.-smoothstep(1.8,3.4,lod))*
+        (textureLod(gas,vec3(angle*19.,radius*5.3,zeta*.24)+seed.zxy,max(0.,lod+2.))-.5);
       norm+=weight*weight;
     }
     float k=5.88*inversesqrt(norm);
-    large*=k; fine*=k;
+    large*=k; fine*=k; wisp*=k;
   }
 
   // Emission, absorption and frequency shift at one point in the gas. The
@@ -263,15 +265,15 @@ const Optics = (() => {
     float phi=atan(d.y,d.x)-lag.x;
     float g=shift(x,y,body);
     float moving=1./(g*energy);
-    vec4 large,fine;
-    turbulence(lr,phi,flow,zeta,t-lag.y,footprint,large,fine);
-    float clump=.62*large.r+.58*large.g+.34*fine.g+.30*fine.b;
+    vec4 large,fine,wisp;
+    turbulence(lr,phi,flow,zeta,t-lag.y,footprint,large,fine,wisp);
+    float clump=.50*large.r+.42*large.g+.46*fine.g+.36*fine.r+.34*wisp.g+.24*wisp.b;
     // Wisps at the rim: thinning gas breaks up along the same structures.
-    float ragged=mix(2.1,1.05,smoothstep(0.,.75,flow.x));
-    float density=exp(ragged*clump-.5*ragged*ragged*.86);
+    float ragged=mix(1.9,1.05,smoothstep(0.,.75,flow.x));
+    float density=exp(ragged*clump-.5*ragged*ragged*.92);
     float height=zeta+.30*large.a;
     float layer=exp(-.5*height*height)+.018*exp(-.9*abs(zeta));
-    float depth=22.*flow.x*pow(6.*x,.6);
+    float depth=16.*flow.x*pow(6.*x,.75);
     float H=ASPECT*r;
     float thick=depth*density*layer/(2.5066*H)*moving*(r*r+a2*d.z*d.z)*path;
     float alpha=1.-exp(-thick);
@@ -279,7 +281,7 @@ const Optics = (() => {
     // which darkens the limb without an assumed angular law.
     float above=depth*.5*exp(-.7*abs(height)-.38*height*height);
     float warm=sqrt(sqrt(.75*(min(above,5.)+.6667)));
-    float heat=exp(.115*(.75*large.a+.55*large.g+.5*fine.a+.4*fine.g)-.012);
+    float heat=exp(.105*(.55*large.a+.45*large.g+.60*fine.a+.62*fine.g+.50*wisp.g)-.012);
     float kelvin=temperature*body.x*warm*heat*g*.93;
     trace=vec4(r,phi,lag.y,flow.y);
     return vec4(blackbody(kelvin)*gain*disk,alpha*sat(disk*4.));
@@ -320,7 +322,7 @@ const Optics = (() => {
     float span=max(length(dx),length(dy));
     vec2 p=vec2(.5-atan(d.y,d.x)/TAU,.5-asin(clamp(d.z,-1.,1.))/PI);
     float lod=max(0.,log2(span*float(textureSize(milky,0).x)/TAU));
-    vec3 light=cloud(p,lod)*1.25*sq(sq(blue));
+    vec3 light=cloud(p,lod)*sq(sq(blue));
     float cells=float(textureSize(points,0).x), cell=1.7/cells;
     float resolved=1.-smoothstep(.45,1.1,span*2.6/cell);
     if (resolved>0.) {
@@ -353,7 +355,7 @@ const Optics = (() => {
       // 4044 zero-magnitude stars per steradian is white in the diffuse map.
       light+=stars*resolved*min(magnify,40.)*sq(sq(blue))/(2.992*pitch*pitch*4044.);
     }
-    return light*starlight*sky;
+    return light*starlight*sky*.035;
   }
 
   void main() {
@@ -389,7 +391,7 @@ const Optics = (() => {
             float x=hermite(u,w,u1,w1,s), y=mix(w,w1,s);
             if (x*RIM<=1. || x*table.x>=1.) continue;
             vec3 d=normalize(hermite(n,m,n1,m1,s));
-            float reach=h*dt*length(m)*.18;
+            float reach=h*dt*length(m)*.05;
             vec4 trace;
             vec4 g=sampleGas(x,y,d,mix(q,q1,s),h*dt,pitch*station*x+reach,trace);
             float k=through*g.a;
@@ -530,15 +532,15 @@ const Optics = (() => {
     vec3 x=v*v, y=x*x;
     v=15.5*y*x-40.14*y*v+31.96*y-6.868*x*v+.4298*x+.1191*v-.00232;
     // A little contrast and saturation, comparable to a slide film.
-    v=pow(max(v,0.),vec3(1.22));
-    v=mix(vec3(luma(v)),v,1.22);
+    v=pow(max(v,0.),vec3(1.18));
+    v=mix(vec3(luma(v)),v,1.3);
     return clamp(back*v,0.,1.);
   }
   void main() {
     vec3 c=textureLod(source,uv,0.).rgb;
     vec3 g=textureLod(glow,uv,0.).rgb;
     c=mix(c,g,clamp(.075*bloom,0.,.5));
-    c*=exposure*(1.-.42*dot(uv-.5,uv-.5));
+    c*=3.2*exposure*(1.-.42*dot(uv-.5,uv-.5));
     vec3 v=agx(c);
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     color=vec4(v+d/255.,1.);

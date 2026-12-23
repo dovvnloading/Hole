@@ -17,7 +17,7 @@ const Kerr = (() => {
   const {sqrt,cos,sin,acos,cbrt,log,exp,abs,min,max,sign,hypot,atan2,PI} = Math;
   const MAX_SPIN = .998, RIM = 38, SIZE = 1024;
   // Half-angle scale of the gas and the vertical optical depth at its peak.
-  const ASPECT = .042;
+  const ASPECT = .017;
   // Torque at the inner edge as a fraction of the angular momentum there.
   // Magnetised disk simulations find a few percent. Zero is Page-Thorne.
   const STRESS = .012;
@@ -81,12 +81,13 @@ const Kerr = (() => {
     const atEdge=(flux(edge*1.0000001,a)/peak)**.25;
     for (let i=0;i<SIZE;i++) {
       const r=start*exp(range*i/(SIZE-1)), v=flow(r,a);
-      let T,column=1-smooth(.42,1,log(r/6)/log(RIM/6));
+      let T,column=1-smooth(.30,1,log(r/6)/log(RIM/6));
       if (r>=edge) T=(flux(r,a)/peak)**.25;
       else {
         // Mass conservation thins the falling gas. It cools along a radiative
         // adiabat, for which the effective temperature varies as Σ^(1/12).
-        const thin=.018/(.018-v.ur)*edge/r;
+        // The flow passes the edge at about the sound speed.
+        const thin=.004/(.004-v.ur)*edge/r;
         column=min(1,thin);
         T=atEdge*column**(1/12);
       }

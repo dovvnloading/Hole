@@ -20,13 +20,13 @@ const server=http.createServer((req,res)=>{
 });
 const rad=Math.PI/180;
 const base={elevation:5.15*rad,bearing:0,roll:3.4*rad,zoom:1,pan:[0,0],spin:.7,distance:96,t:66,
-  disk:1,bloom:1,temperature:4950,starlight:1,exposure:1,quality:1};
+  disk:1,bloom:1,temperature:6200,starlight:1,exposure:1,quality:1};
 // `play` renders consecutive real-time frames. The rest converge at rest.
 const shots=[
-  ['live',{},{play:40}],['default',{}],['edge',{elevation:0,roll:0,zoom:1.11}],['pole',{elevation:89.9*rad,roll:0,zoom:.62}],
+  ['live',{},{play:30}],['default',{}],['edge',{elevation:0,roll:0,zoom:1.11}],['pole',{elevation:89.9*rad,roll:0,zoom:.62}],
   ['tilt',{elevation:32*rad,bearing:.9}],['fast',{spin:.998,elevation:12*rad,zoom:1.5}],['still',{spin:0}],
   ['retrograde',{spin:-.9,elevation:14*rad}],['ring',{zoom:3.6,elevation:9*rad}],['close',{distance:30,elevation:10*rad,zoom:.5}],
-  ['lens',{disk:0,zoom:.8}],['orbiting',{elevation:18*rad},{play:40,turn:.0004}]
+  ['lens',{disk:0,zoom:.8}],['orbiting',{elevation:18*rad},{play:30,turn:.0004}]
 ];
 async function compare(page) {
   return page.evaluate(base=>{
@@ -107,7 +107,8 @@ async function main() {
     assert.ok(setup.hasSky,'The sky did not load');
     const report=has('check')||smoke ? await compare(page) : [];
     for (const row of [].concat(report)) console.log('GPU-CPU',JSON.stringify(row));
-    const [W,H]=smoke?[480,270]:[1600,900], list=smoke?shots.slice(1,3):shots.filter((_,i)=>i%shards===shard);
+    const size=(parts.find(p=>p.startsWith('size:'))||'size:1600x900').slice(5).split('x').map(Number);
+    const [W,H]=smoke?[480,270]:size, list=smoke?shots.slice(1,3):shots.filter((_,i)=>i%shards===shard);
     for (const [name,change,{play=0,turn=0}={}] of list) {
       const {url,ms}=await page.evaluate(async({s,W,H,play,turn,rest})=>{
         const start=performance.now(), step=3600/985.0981895/60;
@@ -118,7 +119,7 @@ async function main() {
         gpu.draw(W,H,play?{...s,t:s.t+play*step,bearing:s.bearing+play*turn}:s);
         const url=document.querySelector('canvas').toDataURL('image/png');
         return {url,ms:Math.round(performance.now()-start)};
-      },{s:{...base,...change},W,H,play,turn,rest:smoke?4:40});
+      },{s:{...base,...change},W,H,play,turn,rest:smoke?4:Number((parts.find(p=>p.startsWith('rest:'))||'rest:40').slice(5))});
       fs.writeFileSync('results/'+name+'.png',Buffer.from(url.split(',')[1],'base64'));
       console.log('SHOT',name,ms+' ms');
     }
