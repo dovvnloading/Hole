@@ -6,25 +6,27 @@
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const rad = Math.PI / 180;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const origin = {elevation:5, bearing:0, roll:5.2, zoom:1};
-  const lighting = {disk:1, bloom:1, shift:.54, starlight:1, exposure:1};
+  const origin = {elevation:5, bearing:0, roll:5.2, zoom:1, panX:0, panY:0};
+  const lighting = {disk:1, bloom:1, temperature:4800, starlight:1, exposure:1};
   const lens = {...origin}, target = {...origin}, light = {...lighting};
   const views = {
-    orbit:'Free orbit', auto:'Auto orbit', fly:'Flyby', edge:'Edge-on', pole:'Polar view'
+    orbit:'Free orbit', drag:'Pan', auto:'Auto orbit', fly:'Flyby', edge:'Edge-on', pole:'Polar view'
   };
   const settings = {
     light: [
       ['disk','Disk intensity',0,2.5,.01], ['bloom','Bloom',0,2,.01],
-      ['shift','Doppler effect',0,1,.01], ['starlight','Starlight',0,3,.01],
+      ['temperature','Peak temperature',2800,10000,50], ['starlight','Starlight',0,3,.01],
       ['exposure','Exposure',.15,2.2,.01]
     ],
     camera: [
       ['elevation','Elevation',-89.9,89.9,.1], ['roll','Roll',-180,180,.1],
-      ['zoom','Zoom',.4,3.6,.01]
+      ['zoom','Zoom',.4,3.6,.01], ['panX','Horizontal pan',-.48,.48,.005],
+      ['panY','Vertical pan',-.48,.48,.005]
     ]
   };
   let canvas = $('space'), renderer, mode = 'orbit', speed = 1;
-  let running = !reduced, time = 1.65, flight = 0, quality = 'auto', page = 'light';
+  let running = !reduced, time = 51, flight = 0, quality = 'auto', page = 'light';
+  let field, probing = false, probeX = .5, probeY = .20;
   let opened, timer, raf = 0, last = 0, dirty = true, capturing = false;
   let scale = 1, frameCost = 17, samples = 0;
   const pointers = new Map();
@@ -54,7 +56,11 @@
     if (reset) Object.assign(target, origin);
     if (view === 'edge') Object.assign(target, origin, {elevation:0, roll:0, zoom:1.11});
     if (view === 'pole') Object.assign(target, origin, {elevation:89.9, roll:0, zoom:.62});
-    if (view === 'fly') flight = 0;
+    if (view === 'fly') {
+      flight = 0;
+      target.panX = target.panY = 0;
+    }
+    if (view === 'drag' || view === 'orbit' && !reset) Object.assign(target,lens);
     if ((view === 'fly' || view === 'auto') && !running) {
       running = true;
       updateMotion();
@@ -65,7 +71,7 @@
     request();
   }
   function takeCamera() {
-    if (mode !== 'orbit') {
+    if (mode !== 'orbit' && mode !== 'drag') {
       Object.assign(target, lens);
       setView('orbit');
     }
@@ -89,10 +95,10 @@
     $(id).append(button);
   }
   for (const [id, name] of Object.entries(views)) choice('views', id, name, id, setView);
-  for (const multiplier of [.1,.25,.5,1,2,4]) {
-    choice('speeds', multiplier, multiplier + '×', null, value => {
+  for (const multiplier of [1/3600,.1,.25,.5,1,2,4]) {
+    choice('speeds', multiplier, multiplier<.01 ? 'Real time' : multiplier + '×', null, value => {
       speed = value;
-      $('speed').querySelector('span').textContent = speed + '×';
+      $('speed').querySelector('span').textContent = speed<.01 ? 'Real' : speed + '×';
       markChoices('speeds', speed);
     });
   }
@@ -127,13 +133,14 @@
       (menu.querySelector('[aria-pressed="true"]') || menu.querySelector('button')).focus();
     }
   }
-  for (const button of all('button[aria-controls]')) button.onclick = () => toggleMenu(button);
+  for (const button of all('#controls button[aria-controls]')) button.onclick = () => toggleMenu(button);
   document.addEventListener('pointerdown', e => {
     if (opened && e.target !== canvas && !opened.menu.contains(e.target) && !opened.button.contains(e.target)) closeMenu();
   });
   $('dismiss').onclick = () => closeMenu(true);
 
   function format(key, v) {
+    if (key === 'temperature') return Math.round(v) + ' K';
     if (key === 'zoom') return v.toFixed(2) + '×';
     if (key === 'elevation' || key === 'roll') return v.toFixed(1) + '°';
     return Math.round(v * 100) + '%';
@@ -237,7 +244,7 @@
   document.addEventListener('webkitfullscreenchange',updateFull);
 
   function getScene() {
-    return {...light, t:time, zoom:lens.zoom, elevation:lens.elevation*rad,
+    return {...light, t:time, zoom:lens.zoom, pan:[lens.panX,lens.panY], elevation:lens.elevation*rad,
       bearing:lens.bearing*rad, roll:lens.roll*rad};
   }
   function dimensions(photo, moving = false) {
@@ -249,7 +256,7 @@
     if (quality === 'high') { dpr = Math.max(1.35,ratio); pixels = 4800000; }
     if (quality === 'auto' && (running || moving)) {
       dpr *= scale;
-      if (renderer.software) pixels = moving ? 180000 : 650000;
+      if (renderer.software) pixels = moving ? 128000 : 720000;
       else pixels *= scale * scale;
     }
     if (photo) { dpr = 3600 / Math.max(w,h); pixels = 8200000; }
@@ -287,9 +294,21 @@
     request();
   };
 
-  function zoomBy(factor) {
+  function zoomBy(factor, x = innerWidth/2, y = innerHeight/2) {
     if (mode === 'fly') takeCamera();
-    target.zoom = clamp(target.zoom * factor, .4, 3.6);
+    const next = clamp(target.zoom * factor, .4, 3.6);
+    // Keep the ray under the cursor stationary by moving the principal
+    // point with the change in focal length, including during a pinch.
+    const ratio = next / target.zoom, dx = x / innerWidth - .5, dy = .5 - y / innerHeight;
+    target.panX = clamp(dx + (target.panX - dx)*ratio,-.48,.48);
+    target.panY = clamp(dy + (target.panY - dy)*ratio,-.48,.48);
+    target.zoom = next;
+    request();
+  }
+  function panBy(dx,dy) {
+    takeCamera();
+    target.panX = clamp(target.panX + dx/innerWidth,-.48,.48);
+    target.panY = clamp(target.panY - dy/innerHeight,-.48,.48);
     request();
   }
   function moveBy(dx,dy,roll) {
@@ -301,20 +320,22 @@
     }
     request();
   }
-  function span() {
+  function measureFingers() {
     const [a,b] = pointers.values();
-    return Math.hypot(a.x-b.x, a.y-b.y);
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};
   }
   function gestures() {
-    let tap, hideCursor;
+    let tap, hideCursor, panDrag = false;
+    canvas.oncontextmenu = e => e.preventDefault();
     canvas.onpointerdown = e => {
-      if (e.button !== 0) return;
+      if (e.button > 2) return;
       const point = {x:e.clientX,y:e.clientY};
-      tap = pointers.size || opened ? null : {...point};
+      tap = pointers.size || opened || e.button ? null : {...point};
       closeMenu();
       pointers.set(e.pointerId,point);
       canvas.setPointerCapture(e.pointerId);
-      canvas.classList.add('drag');
+      panDrag = !!(e.shiftKey || e.button || pointers.size > 1 || mode === 'drag');
+      canvas.classList.add(panDrag ? 'panning' : 'drag');
     };
     canvas.onpointermove = e => {
       if (document.body.classList.contains('clean')) {
@@ -325,21 +346,33 @@
       const prev = pointers.get(e.pointerId);
       if (!prev) return;
       const x = e.clientX, y = e.clientY;
-      const distance = pointers.size === 2 ? span() : 0;
+      const fingers = pointers.size === 2 ? measureFingers() : null;
       pointers.set(e.pointerId, {x,y});
       if (tap && Math.hypot(tap.x-x,tap.y-y) < 4) return;
       tap = null;
-      if (distance > 0) zoomBy(span()/distance);
-      else if (pointers.size === 1) {
+      if (fingers && fingers.d > 0) {
+        const now = measureFingers();
+        zoomBy(now.d/fingers.d, fingers.x, fingers.y);
+        panBy(now.x - fingers.x,now.y - fingers.y);
+      } else if (pointers.size === 1 && (panDrag || e.shiftKey)) {
+        panBy(x-prev.x,y-prev.y);
+      } else if (pointers.size === 1) {
         const rate = 145 / (Math.min(innerWidth,innerHeight)*Math.sqrt(target.zoom));
-        moveBy((x-prev.x)*rate, (y-prev.y)*rate, e.shiftKey);
+        moveBy((x-prev.x)*rate, (y-prev.y)*rate, e.altKey);
       }
     };
     function end(e) {
       if (!pointers.delete(e.pointerId)) return;
       if (!pointers.size) {
         canvas.classList.remove('drag');
-        if (tap && e.type === 'pointerup') toggleHUD();
+        canvas.classList.remove('panning');
+        if (tap && e.type === 'pointerup') {
+          if (probing && !$('hud').inert) {
+            probeX = e.clientX/innerWidth;
+            probeY = e.clientY/innerHeight;
+            updateProbe();
+          } else toggleHUD();
+        }
         request();
       }
       tap = null;
@@ -348,7 +381,7 @@
     canvas.addEventListener('wheel', e => {
       e.preventDefault();
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
-      zoomBy(Math.exp(clamp(-delta * (e.ctrlKey ? .009 : .0013),-.5,.5)));
+      zoomBy(Math.exp(clamp(-delta * (e.ctrlKey ? .009 : .0013),-.5,.5)),e.clientX,e.clientY);
     }, {passive:false});
   }
 
@@ -357,6 +390,7 @@
     if (e.key === 'Escape') {
       if (opened) closeMenu(true);
       else if (document.body.classList.contains('clean')) toggleHUD();
+      else if (probing) toggleProbe();
       return;
     }
     if (e.target.tagName === 'INPUT' && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
@@ -369,13 +403,19 @@
       e.preventDefault();
       return;
     }
-    const step = e.shiftKey ? 1 : 4;
+    const step = 4;
+    if (e.shiftKey && ['arrowleft','arrowright','arrowup','arrowdown'].includes(key)) {
+      e.preventDefault();
+      panBy((Number(key==='arrowright')-Number(key==='arrowleft'))*28,
+        (Number(key==='arrowdown')-Number(key==='arrowup'))*28);
+      return;
+    }
     const keys = {
       arrowleft:() => moveBy(-step,0), arrowright:() => moveBy(step,0),
       arrowup:() => moveBy(0,step), arrowdown:() => moveBy(0,-step),
       '+':() => zoomBy(1.1), '=':() => zoomBy(1.1), '-':() => zoomBy(1/1.1),
       ' ':() => $('motion').click(), r:reset, m:() => $('audio').click(),
-      h:toggleHUD, f:() => $('full').click(), p:() => $('capture').click(),
+      h:toggleHUD, i:toggleProbe, f:() => $('full').click(), p:() => $('capture').click(),
       s:() => { if ($('hud').inert) toggleHUD(); $('settings').click(); }
     };
     if (!Object.hasOwn(keys,key)) return;
@@ -383,7 +423,46 @@
     if (!e.repeat || key.length > 1 || ['+','=','-'].includes(key)) keys[key]();
   });
 
+  // Probe the first geometrical crossing, independent of display bloom
+  // or texture opacity. A click pins the detector to a pixel in the frame.
+  function updateProbe() {
+    if (!probing || !field) return;
+    const x=probeX*innerWidth, y=probeY*innerHeight;
+    const ray=Field.inspect(field,getScene(),innerWidth,innerHeight,x,y);
+    const hit=light.disk>0 && ray.hits[0];
+    const marker=$('probe');
+    marker.style.left=x+'px';
+    marker.style.top=y+'px';
+    const equatorial=Math.abs(lens.elevation)<.00001;
+    $('probePath').textContent=hit ? ['Direct disk image','Secondary disk image','Third disk image'][hit.image] :
+      equatorial ? 'Coplanar view · tilt to sample' :
+      ray.criticality==='Captured' ? 'Captured by the black hole' : 'Escapes to the sky';
+    $('probeB').textContent=ray.b.toFixed(3)+' Rₛ';
+    $('probeRadius').textContent=hit ? hit.r.toFixed(3)+' Rₛ' : '—';
+    $('probeShift').textContent=hit ? hit.g.toFixed(4)+'×' : '—';
+    $('probeTime').textContent=hit ? (hit.delay*Field.unitSeconds/3600).toFixed(2)+' h' : '—';
+    $('probeTemp').textContent=hit ? Math.round(hit.temperature)+' K' : '—';
+  }
+  function toggleProbe() {
+    closeMenu();
+    if ($('hud').inert) toggleHUD();
+    probing=!probing;
+    $('inspect').setAttribute('aria-pressed',probing);
+    $('inspector').hidden=!probing;
+    document.body.classList.toggle('probing',probing);
+    if (probing) {
+      // Start on the upper lensed arc, away from the floating panel.
+      const radius=.186*Math.min(innerHeight,innerWidth*.82)*lens.zoom;
+      probeX=clamp(.5+lens.panX,.025,.975);
+      probeY=clamp(.5-lens.panY-1.57*radius/innerHeight,.08,.92);
+      updateProbe();
+      notify('Tap anywhere in the scene to inspect a ray');
+    }
+  }
+  $('inspect').onclick=toggleProbe;
+  $('quitProbe').onclick=toggleProbe;
   function updateReadout() {
+    updateProbe();
     $('elevationValue').textContent = format('elevation',lens.elevation);
     $('zoomValue').textContent = format('zoom',lens.zoom);
     $('grid').setAttribute('transform', 'rotate(' + -lens.roll + ',29,29)');
@@ -405,9 +484,9 @@
     raf = 0;
     const elapsed = last ? now-last : 16.7;
     last = now;
-    const dt = Math.min(.1,elapsed*.001);
+    const dt = Math.min(.35,elapsed*.001);
     if (running) {
-      time += dt*speed;
+      time += Math.min(1,elapsed*.001)*speed*3600/Field.unitSeconds;
       if (mode === 'auto') target.bearing += dt*speed*2.8;
       if (mode === 'fly') {
         flight += dt*speed*.103;
@@ -453,7 +532,7 @@
     } else request();
   });
   function initialize() {
-    const field = Field.trace();
+    field = Field.trace();
     try { renderer = makeRenderer(canvas,field); }
     catch (error) { console.warn('Switching to software rendering',error); }
     if (!renderer) {

@@ -1,43 +1,56 @@
 # HOLE
 
-An interactive black hole for the browser. Drag across the disk to see the light from its far side wrap around the shadow, or select **Flyby** for a moving view. The camera button exports a PNG without controls.
+**[Launch the interactive simulation](https://dovvnloading.github.io/Hole/)**
 
-![A frame rendered in HOLE, with a luminous disk bending above and below the shadow](./horizon.webp)
+Drag upward to look down on the disk. Then move just below its plane and watch the image of the far side switch from above the shadow to below it. Press **I** and sample the two sides of the disk to see how strongly their observed frequencies differ.
 
-## Run
+[![A rendered frame of the accretion disk and its higher-order images](./horizon.webp)](https://dovvnloading.github.io/Hole/)
 
-Open `index.html` in a modern browser. The project has no build step, server dependency, external assets, or runtime downloads. For a local HTTP server, run `python3 -m http.server 8000` from the repository and open [localhost](http://localhost:8000).
-
-For GitHub Pages, open [Settings → Pages](https://github.com/dovvnloading/Hole/settings/pages). Choose **Deploy from a branch**, select **main** and **/(root)**, then click **Save**. The expected project address after publication is [dovvnloading.github.io/Hole/](https://dovvnloading.github.io/Hole/). All paths are relative.
-
-## Controls
+## Explore
 
 | Action | Input |
 | --- | --- |
-| Orbit | Drag or use the arrow keys |
-| Zoom | Scroll, pinch, or press + or − |
-| Roll the camera | Shift-drag horizontally or use Settings → Camera |
-| Play or pause | Space |
-| Change speed | Select the speed next to the play button |
-| Select a view | Free orbit, Auto orbit, Flyby, Edge-on, or Polar view |
-| Reset camera | R |
-| Open settings | S |
-| Hide or restore controls | Tap the scene or press H |
-| Fullscreen | F where supported |
-| Ambient sound | M |
-| Save a photograph | P |
+| Orbit | Drag with a mouse or one finger, or use the arrow keys |
+| Pan | Shift-drag, right-drag, middle-drag, Shift + arrows, or two fingers on a touch screen |
+| Pan with one finger | Select **Free orbit → Pan**, then drag |
+| Zoom about a point | Scroll there or pinch there. The + and − keys zoom about the frame center |
+| Roll | Alt-drag horizontally or use **Settings → Camera** |
+| Inspect a light ray | Press **I** or select the crosshair, then click or tap a point in the scene |
+| Let the camera move | Select **Auto orbit** or **Flyby** from the camera menu |
+| See a fixed angle | Select **Edge-on** or **Polar view** |
+| Play or pause | Space or the playback button |
+| Reset the camera | R |
+| Light and camera settings | S |
+| Hide or restore controls | H or tap the scene with the inspector closed |
+| Fullscreen | F in supported browsers |
+| Ambient audio | M |
+| Save a PNG without controls | P or the camera button |
 
-Pause to inspect a frame at higher resolution. **Auto** adjusts the rendering resolution under sustained load. **Eco** limits pixel count, and **High** favors detail. The app starts paused when the browser requests reduced motion. Sound is synthesized locally with Web Audio and starts muted.
+The default **1×** speed advances one simulated hour per second. Choose **Real time** for one second of Schwarzschild coordinate time per second of playback. Playback suspends while the tab is hidden. The simulation starts paused for browsers that request reduced motion. Sound is optional, synthesized locally, and initially muted.
 
-## How it works
+**Auto** adjusts resolution under load. Pause for a sharper still, select **High** for more detail, or switch to **Eco** on a slower device. The first frame shown during startup is an image captured from the renderer. The running scene is generated locally.
 
-- `field.js` integrates light paths in Schwarzschild geometry with fourth-order Runge–Kutta. For inverse radius u in Schwarzschild units, it solves u″ = 1.5u² − u as a function of swept angle. Sampling is densest near the photon capture threshold.
-- `optics.js` uses the ray table to find up to three crossings of the disk plane per pixel. A turbulent gas texture rotates with a radius-dependent angular velocity. The shader adds color shifts, absorption, higher-order images, a lensed sky, and seven scales of bloom.
-- `renderer.js` manages WebGL 2 resources. `software.js` uses the same ray table for a lower-detail Canvas 2D fallback.
-- `main.js` controls the camera, gestures, and image capture. `sound.js` generates the ambient sound. The WebP is a frame from the renderer, shown while the first interactive frame loads.
+## The model
 
-This is a cinematic visualization of a non-spinning black hole. Gas dynamics, the near-edge-on plasma layer, sky layers, color, and lens effects are artistic approximations. The flyby moves the viewing angle and focal length while the observer stays at 48 Schwarzschild radii.
+The simulation uses a non-spinning Schwarzschild black hole of 100 million solar masses. A static observer sits at 48 Schwarzschild radii. Changing the camera angle moves between static viewpoints, and zoom changes focal length. Panning shifts the principal point of the camera. Flyby animates these camera settings.
 
-## Checks
+- [Light paths](./field.js) use a fourth-order Runge–Kutta integrator, with dense sampling near the photon sphere. The solver tabulates inverse radius and the residual travel time for both legs of a turning ray.
+- [WebGL optics](./optics.js) trace up to three disk crossings. Each crossing sees the rotating gas at its emission time. The renderer uses a relativistic thin-disk flux profile, blackbody spectra, Doppler and gravitational frequency shifts, and two images of point stars. It samples the narrow higher-order band across a pixel before adding lens scatter and tone mapping.
+- [The browser renderer](./renderer.js) uses WebGL 2. The [Canvas fallback](./software.js) shares the orbit and spectrum tables and simplifies filtering, gas structure, stars and glow.
+- [The camera and inspector](./main.js) use the same projection. The inspector reports the first emitting midplane intersection. Its measurements exclude texture, transparency, finite disk thickness and post-processing.
 
-Run `node --test test/*.test.cjs` with Node 20 or later. The tests check ray capture, escape angles, the turning point, resource paths, and script syntax. Node is optional for viewing the site.
+The [mathematical notes and Lean project](./formal/) cover 25 theorems about the real-valued equations and their assumptions. The JavaScript integrator, floating-point GPU operations and resulting images are outside the formal proof. Rotation of the spacetime, magnetohydrodynamics and a full radiative transfer calculation are outside this model.
+
+## Run and verify
+
+Open `index.html` directly, or run `python3 -m http.server 8000` in this directory and open [localhost](http://localhost:8000). All runtime assets use relative paths. No build step, API key or package install is required to run the app.
+
+Run the [numerical and packaging tests](./test/field.test.cjs) with Node.js 20 or newer.
+
+```sh
+node --test test/*.test.cjs
+```
+
+The independent radial quadrature comparison uses 280 sample points. The largest observed relative differences were **0.00723% in radius** and **0.00155% in flight time**. These measurements describe the sampled CPU table. They give no worst-case guarantee between samples or for a rendered pixel. See [the proof instructions](./formal/#reproduce-the-checks) to build the mathematical model separately.
+
+GitHub Pages serves the root of `gh-pages`. The release commit is shared with `main`. To publish a future tested commit from a local `main` branch, fast-forward the publishing branch with `git push origin main:gh-pages`.

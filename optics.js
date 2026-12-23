@@ -80,112 +80,180 @@ const Optics = (() => {
     color=vec4(.5+structure*.42,gas.y,.5+gas.z*18.,.5+gas.x*.46);
   }`;
 
+
+  // Each seed describes a fixed world-space direction. Draw both parity
+  // images through the inverse ray map instead of smearing a star texture.
+  const starVertex = `#version 300 es
+  precision highp float;
+  precision highp int;
+  precision highp sampler2D;
+  uniform sampler2D projection;
+  uniform float elevation, bearing, roll, zoom;
+  uniform vec2 pan, resolution;
+  out vec3 tint;
+  out float strength;
+  const float TAU=6.28318530718;
+  float hash(uint x) {
+    x^=x>>16u; x*=0x7feb352du;
+    x^=x>>15u; x*=0x846ca68bu;
+    x^=x>>16u; return float(x)/4294967296.;
+  }
+  void main(){
+    uint seed=uint(gl_VertexID/2)*5u+1u;
+    float y=2.*hash(seed)-1.;
+    float a=hash(seed+1u)*TAU-bearing;
+    float r=sqrt(max(0.,1.-y*y));
+    float z=r*cos(a), si=sin(elevation), co=cos(elevation);
+    float ca=clamp(si*y+co*z,-1.,1.);
+    float parity=(gl_VertexID&1)==0 ? 1. : -1.;
+    vec2 v=vec2(r*sin(a),co*y-si*z);
+    float sa=max(length(v),1.e-6);
+    float theta=atan(sa,ca);
+    float x=(parity>0. ? theta : TAU-theta)*4095./TAU;
+    int i=clamp(int(x),0,4094);
+    vec2 lut=mix(texelFetch(projection,ivec2(i,0),0).rg,
+      texelFetch(projection,ivec2(i+1,0),0).rg,fract(x));
+    float unit=.186*min(resolution.y,resolution.x*.82)*zoom;
+    vec2 dir=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*v/sa;
+    vec2 clip=2.*(pan+parity*dir*lut.x*unit/2.59807621135/resolution);
+    gl_Position=vec4(3.,3.,0.,1.);
+    gl_PointSize=1.;
+    strength=0.; tint=vec3(0.);
+    if(lut.x<2.59 || any(greaterThan(abs(clip),vec2(1.01)))) return;
+    float mag=hash(seed+2u);
+    float lum=(.018+.085*mag*mag+.9*pow(mag,15.)+3.*pow(mag,115.))*lut.y/sa;
+    if (lum<.0012) return;
+    gl_Position=vec4(clip,0.,1.);
+    float color=hash(seed+3u);
+    tint=mix(vec3(.52,.69,1.),vec3(1.,.97,.89),smoothstep(.0,.48,color));
+    tint=mix(tint,vec3(1.,.64,.35),smoothstep(.58,1.,color));
+    strength=sqrt(lum);
+    gl_PointSize=clamp(3.6+strength*.95,3.6,6.)*clamp(resolution.y/950.,.8,2.);
+  }`;
+
+  const starFragment = `#version 300 es
+  precision highp float;
+  in vec3 tint;
+  in float strength;
+  out vec4 color;
+  void main() {
+    vec2 d=gl_PointCoord-.5;
+    float d2=dot(d,d);
+    float psf=exp(-d2*27.)+.052*exp(-d2*9.);
+    color=vec4(sqrt(tint)*strength*psf*.74,1.);
+  }`;
+
   const scene = header + `
-  uniform sampler2D orbits, directions, grain, stars, material;
-  uniform vec2 resolution;
-  uniform float t, elevation, bearing, roll, zoom, disk, shift, starlight;
+  uniform sampler2D orbits, directions, grain, stars, material, spectral, dustMap;
+  uniform vec2 resolution, pan;
+  uniform float t, elevation, bearing, roll, zoom, disk, temperature, starlight;
   const float critical = 2.59807621135;
   const float observer = 48.;
   const float axisScale = ${4095/Field.range};
   const float axisOffset = ${Math.cbrt(Field.critical)};
 
   ` + noiseFunctions + `
+  float columnFor(float q) {
+    float x=(sign(q)*pow(abs(q),1./3.)+axisOffset)*axisScale;
+    return q<0. ? sqrt(max(0.,x*axisOffset*axisScale)) : x;
+  }
+
   // Manual interpolation keeps the orbit atlas independent of float extensions.
-  float reciprocalR(float x, float phi) {
+  vec2 orbit(float x, float phi, vec2 turn) {
     vec2 p=vec2(x,phi*(767./(3.*PI)));
     ivec2 i=clamp(ivec2(p),ivec2(0),ivec2(4094,766));
     vec2 f=fract(p);
-    return mix(
-      mix(texelFetch(orbits,i,0).r,texelFetch(orbits,i+ivec2(1,0),0).r,f.x),
-      mix(texelFetch(orbits,i+ivec2(0,1),0).r,texelFetch(orbits,i+ivec2(1,1),0).r,f.x),f.y);
+    vec2 hit=mix(
+      mix(texelFetch(orbits,i,0).rg,texelFetch(orbits,i+ivec2(1,0),0).rg,f.x),
+      mix(texelFetch(orbits,i+ivec2(0,1),0).rg,texelFetch(orbits,i+ivec2(1,1),0).rg,f.x),f.y);
+    if (phi>turn.x && hit.x>1./19. && hit.x<1./3.) {
+      float r=1./hit.x;
+      hit.y+=2.*(r+log(r-1.)-turn.y);
+    }
+    return hit;
   }
 
-  vec3 cosmos(vec3 d, vec3 local, float b) {
+  vec3 cosmos(vec3 d, float b, float bend) {
     // Sky coordinates are attached to the outgoing ray, so distant stars
     // shear and turn into arcs when they pass through the Einstein ring.
     d.xz=rotate(-bearing)*d.xz;
     d.xy=rotate(.48)*d.xy;
-    vec2 q=vec2(atan(d.x,-d.z),asin(clamp(d.y,-1.,1.)));
-    vec2 s=vec2(q.x*(3./PI),q.y*1.04)+vec2(.135,.736);
-    vec2 gradX=dFdx(d.xy)*.98, gradY=dFdy(d.xy)*.98;
-    vec4 star=textureGrad(stars,s,gradX,gradY);
-    vec4 fine=textureGrad(stars,s*2.+.451,2.*gradX,2.*gradY);
-
-    local.xz=rotate(-bearing)*local.xz;
-    local.xy=rotate(-.66)*local.xy;
-    vec2 z=vec2(atan(local.x,-local.z),asin(clamp(local.y,-1.,1.)));
-    vec2 nebUV=vec2(z.x*(10./PI),z.y*3.3)+vec2(.8,.387);
-    vec2 nx=dFdx(local.xy)*3.2, ny=dFdy(local.xy)*3.2;
-    vec4 nearby=textureGrad(stars,nebUV,nx,ny);
-    vec4 dustStars=textureGrad(stars,nebUV*1.8+.21,nx*1.8,ny*1.8);
-    vec2 p=local.xy*vec2(16.,33.)+local.z*vec2(4.,-1.);
+    // Both the point sources and the diffuse Milky Way lie on the same
+    // celestial sphere. Filter and conserve the surface brightness of arcs.
+    vec3 local=d;
+    local.xy=rotate(-1.14)*local.xy;
+    vec2 p=local.xy*vec2(7.9,11.7)+local.z*vec2(4.,-1.);
     vec3 warp=noise3(p*.7+7.);
     p+=warp.xy*1.3+noise3(p*2.75).xy*.18;
     float clouds=smoothNoise(p)*.46+smoothNoise(p*2.2)*.26+
       smoothNoise(p*4.7)*.14+noise(p*10.)*.09+noise(p*27.)*.05;
     float dust=noise(p*11.)*.45+noise(p*24.)*.32+noise(p*59.)*.23;
-    float band=exp(-abs(local.y+.055+.063*(clouds-.5))*15.);
-    float wisp=pow(sat(clouds*1.6-.33),3.)*(.06+band)*(.09+1.72*dust);
+    float band=exp(-abs(local.y+.144+.13*(clouds-.5))*7.);
+    float wisp=pow(sat(clouds*1.6-.33),3.)*(.04+band)*(.05+1.5*dust);
     vec3 nebula=mix(vec3(.29,.51,.92),vec3(.84,.71,.61),sat(warp.z*1.45-.12));
-    vec3 sky=vec3(.00055,.00073,.00113)+(.0028*clouds+.089*wisp)*nebula;
-    vec3 points=star.rgb*(.8+star.a*2.)+.31*fine.rgb;
-
-    sky+=(points*points*.15+points*.044)*smoothstep(.03,.24,abs(sin(2.3/max(1.,b)-b/48.)));
-    vec3 field=nearby.rgb*(.78+nearby.a*1.9)+dustStars.rgb*.36;
-    sky+=(field*field*(.33+.72*band)+field*.073)*smoothstep(3.15,5.4,b);
-    return sky*starlight*smoothstep(critical,critical+.045,b);
+    vec3 sky=vec3(.00055,.00073,.00113)+(.0024*clouds+.12*wisp)*nebula;
+    vec3 points=textureLod(stars,gl_FragCoord.xy/resolution,0.).rgb;
+    // Faint unresolved background stars. Use the ray footprint to
+    // suppress texture streaks immediately at the axial caustics.
+    vec2 dp=vec2(atan(local.x,-local.z),asin(clamp(local.y,-1.,1.)));
+    vec2 dpUV=vec2(dp.x*4./PI,dp.y*1.3);
+    vec2 dx=dFdx(local.xy)*1.29, dy=dFdy(local.xy)*1.29;
+    vec3 faint=textureGrad(dustMap,dpUV+vec2(.12,.17),dx,dy).rgb;
+    vec3 haze=textureGrad(dustMap,dpUV*2.+.66,dx*2.,dy*2.).rgb;
+    sky+=points*points+(faint*.081+haze*.11)*smoothstep(.006,.125,abs(sin(bend)));
+    return sky*starlight*step(critical,b)*step(.01,bend);
   }
 
   // Two advected samples crossfade before Keplerian shear becomes excessive.
   // Radius is logarithmic so that small eddies remain visible at the inside.
   // Composite one intersection with the radiating disk, front to back.
-  vec4 sheet(float u, float azimuth, float tangential, float grazing, float order, float phi, float lod) {
-    if (u<.052 || u>.435) return vec4(0.);
-    float r=1./u;
-    float lr=log(r/3.);
-
-    float phase=t*.042;
-    float velocity=exp(-1.5*lr)*1.37;
+  vec4 sheet(vec2 hit, float azimuth, float j, float grazing, float lod) {
+    float u=hit.x;
+    if (u<=1./19. || u>=1./3.) return vec4(0.);
+    float r=1./u, lr=log(r/3.);
+    float omega=sqrt(.5*u*u*u);
+    // t and delay are coordinate times in Rs/c. j is the conserved Lz/E
+    // of the photon travelling FROM the orbiting gas TO the camera.
+    float delay=observer-r+log((observer-1.)/(r-1.))+hit.y;
+    float phase=(t-delay)/64.;
+    float slope=omega*64./TAU;
     vec2 uvGas=vec2(azimuth/TAU,(lr+.35)/2.25);
-    vec2 uv1=uvGas+vec2((fract(phase)-.5)*velocity,0.);
-    vec2 uv2=uvGas+vec2((fract(phase+.5)-.5)*velocity,0.);
-    vec4 flow=mix(textureLod(material,uv1,lod),textureLod(material,uv2,lod),.5+.5*cos(phase*TAU));
-    vec3 gas=(flow.rgb-vec3(.5,0.,.5))/vec3(.42,1.,18.);
-    float structure=gas.x+(.5-gas.y)*.17;
-    float density=exp2(4.75*structure);
-    float inner=smoothstep(2.31,3.49,r+gas.z*7.+.33*structure);
-    float outer=1.-smoothstep(8.,18.7,r+structure*.82);
-    float fill=inner*outer;
-    float front=1.-smoothstep(.42,1.57,phi);
-    float heat=exp(-2.75*lr)*(.52+front*.98);
-    float beam=1./max(.48, 1.+shift*tangential*inversesqrt(2.*r-2.));
-    float doppler=beam*sqrt(max(.1,1.-1.5*u));
-    float flux=(.14+.86*density)*heat*pow(doppler,2.25);
-    float glow=1.+.69*exp(-sq((r-3.28)/.28))+.34*exp(-sq((r-4.87)/.19));
-    float fade=exp(-.96*order);
-    float lightness=flux*glow*fade*(.84+.25*gas.y);
-    float temp=sat(.87-.48*lr+.27*structure+.26*(beam-1.)-.095*order+front*.08);
-    vec3 ember=mix(vec3(1.,.23,.055),vec3(1.,.54,.25),smoothstep(.03,.75,temp));
-    ember=mix(ember,vec3(1.,.87,.7),smoothstep(.65,1.1,temp));
-    float column=1.+1.04*exp(-grazing*6.);
-    float optical=fill*min(1.,(.42+1.1*density)*column*exp(-.54*max(0.,lr-.65)));
-    return vec4(ember*lightness*fill*column*2.42*disk, optical*min(1.,disk*2.));
+    // Stagger the material offset on each renewal. An offset only
+    // changes when that layer has zero weight and zero weight slope.
+    vec2 p=uvGas-vec2((fract(phase)-.5)*slope+fract(.381966*(1.+floor(phase))),0.);
+    vec2 q=uvGas-vec2((fract(phase+.5)-.5)*slope+fract(.381966*floor(phase+.5)),0.);
+    vec4 flow=mix(textureLod(material,p,lod),textureLod(material,q,lod),.5+.5*cos(phase*TAU));
+    float structure=(flow.r-.5)/.42+(.5-flow.g)*.17;
+    float density=exp2(5.65*structure);
+    float g=sqrt((1.-1.5*u)/(1.-1./observer))/(1.-omega*j);
+    float radial=sq(textureLod(spectral,vec2((.5+1023.*(r-3.)/16.)/1024.,.5),0.).a);
+    float received=radial*sq(sq(g));
+    float kelvin=temperature*sqrt(sqrt(received));
+    vec3 rgb=textureLod(spectral,vec2((.5+1023.*sat((kelvin-800.)/23200.))/1024.,.5),0.).rgb;
+    rgb*=rgb;
+    float column=1.+.92*exp(-grazing*6.);
+    float opacity=smoothstep(3.,3.35,r)*(1.-smoothstep(8.,18.,r));
+    float optical=opacity*sat((.36+.91*density)*column);
+    vec3 radiance=rgb*received*density*column*.875;
+    return vec4(radiance*disk,optical*sat(disk*3.));
   }
 
   void main() {
-    vec2 xy=gl_FragCoord.xy-.5*resolution;
+    vec2 xy=gl_FragCoord.xy-(.5+pan)*resolution;
     float unit=.186*min(resolution.y,resolution.x*.82)*zoom;
     vec2 plane=rotate(-roll)*xy*critical/unit;
     float dist=max(1.e-5,length(plane));
     vec2 e=plane/dist;
-    float b=min(31.99,dist*inversesqrt(1.+sq(dist/observer)));
+    float b=dist*inversesqrt((1.-1./observer)*(1.+sq(dist/observer)));
     float q=b-critical;
-    float x=(sign(q)*pow(abs(q),1./3.)+axisOffset)*axisScale;
-    float esc=mix(texelFetch(directions,ivec2(int(x),0),0).r,
-                  texelFetch(directions,ivec2(int(x)+1,0),0).r,fract(x));
+    float x=clamp(columnFor(q),0.,4094.999);
+    vec3 endData=mix(texelFetch(directions,ivec2(int(x),0),0).rgb,
+                     texelFetch(directions,ivec2(int(x)+1,0),0).rgb,fract(x));
+    float esc=endData.x;
+    vec2 turn=endData.yz;
     float si=sin(elevation), co=cos(elevation);
     vec3 n=vec3(0.,si,co), tangent=vec3(e.x,co*e.y,-si*e.y);
-    vec3 sky=cosmos(n*cos(esc)+tangent*sin(esc),normalize(-n+tangent*(dist/48.-.16/max(1.,b))),b);
+    vec3 sky=cosmos(n*cos(esc)+tangent*sin(esc),b,esc);
 
     float flip=si<0.?-1.:1.;
     // The root of the vertical coordinate gives the first disk-plane
@@ -193,38 +261,51 @@ const Optics = (() => {
     float phi=atan(max(.0001,abs(si)),-co*e.y*flip);
     float grazing=length(vec2(si,co*e.y));
     float az=atan(e.x*sin(phi),co*cos(phi)-si*e.y*sin(phi))+bearing;
-    float angularMomentum=co*e.x*b;
+    float j=-co*e.x*b;
     vec4 acc=vec4(0.);
 
     // At grazing elevations a ray can stay in the emitting layer for a
     // finite distance. Integrate along the equator as the crossing thins.
     float edge=1.-smoothstep(.005,.046,abs(si));
     if (edge>0. && abs(plane.y)<1.35 && disk>.001) {
-      float r=max(3.25,b*.93);
-      float beamHeight=(plane.y*(1.-r/observer)+si*r)/(.018*r);
-      float energy=exp(-abs(beamHeight)*1.34);
+      // Direct near-side integral for a nearly coplanar view. Sample
+      // the finite-height envelope instead of a singular zero-width plane.
+      float r=max(4.6,b);
+      float height=(plane.y*(1.-r/observer)+si*r)/(.021*r);
       float azimuth=asin(clamp(plane.x/r,-1.,1.))+bearing;
-      float wisps=textureLod(material,vec2(azimuth/TAU+t*.026,log(r/3.)*.44+.16+beamHeight*.044),1.5).r;
-      float core=energy*exp2((wisps-.5)*4.);
-      float lightness=core*7.5*pow(3./r,2.64)*(1.-smoothstep(12.,19.,r));
-      acc=vec4(lightness*vec3(1.,.53,.22)*disk,sat(core*3.))*edge*min(1.,disk*3.);
+      vec4 ribbon=sheet(vec2(1./r,0.),azimuth+.08*height,j,0.,1.5);
+      float depth=exp(-abs(height)*1.5);
+      acc=vec4(ribbon.rgb*depth*3.2,ribbon.a*sat(3.*depth))*edge;
     }
     if (disk>.001) {
       for(int layer=0;layer<3;layer++){
-        float u=reciprocalR(x,phi);
+        vec2 hit=orbit(x,phi,turn);
+        float u=hit.x;
 
-        float order=mix(float(layer),max(0.,phi/PI-.68),edge);
         float lod=clamp(log2(max(.0001,length(vec2(dFdx(u),dFdy(u)))*162./max(u,.052))),0.,4.5);
-        vec4 l=sheet(u,az,angularMomentum*u,grazing,order,phi,lod);
+        vec4 l=sheet(hit,az,j,grazing,lod);
+        // Resolve the subpixel higher-order band across the ray's
+        // radial footprint, where adjacent rays can make different turns.
+        if (layer>0 && abs(q)<.055 && abs(q)<3.*critical/unit) {
+          vec4 sum=vec4(0.);
+          for (int tap=0;tap<6;tap++) {
+            float dq=q+((float(tap)+.5)/6.-.5)*critical/unit;
+            float coord=columnFor(dq);
+            vec2 sub=mix(texelFetch(directions,ivec2(int(coord),0),0).gb,
+                         texelFetch(directions,ivec2(int(coord)+1,0),0).gb,fract(coord));
+            sum+=sheet(orbit(coord,phi,sub),az,-co*e.x*(critical+dq),grazing,lod);
+          }
+          l=sum/6.;
+        }
         // Finite scale height. The corona has a broader, cooler spectrum
         // and extends slightly above and below the disk midplane.
         if (layer<2 && grazing>.016) {
-          float dh=.009/max(grazing,.031);
-          float h1=reciprocalR(x,max(0.,phi-dh));
-          float h2=reciprocalR(x,phi+dh);
-          vec4 atmosphere=sheet(h1,az,angularMomentum*h1,grazing,order,phi,lod+1.8)
-                         +sheet(h2,az,angularMomentum*h2,grazing,order,phi,lod+1.8);
-          l.rgb+=atmosphere.rgb*vec3(.20,.14,.084);
+          float dh=asin(.008/max(grazing,.031));
+          vec2 h1=orbit(x,max(0.,phi-dh),turn);
+          vec2 h2=orbit(x,phi+dh,turn);
+          vec4 atmosphere=sheet(h1,az,j,grazing,lod+1.8)
+                         +sheet(h2,az,j,grazing,lod+1.8);
+          l.rgb+=atmosphere.rgb*vec3(.14,.102,.064);
           l.a+=(1.-l.a)*.16*atmosphere.a;
         }
         acc+=(1.-acc.a)*l;
@@ -234,9 +315,6 @@ const Optics = (() => {
       }
     }
     vec3 result=sky*(1.-acc.a)+acc.rgb;
-    float ringWidth=max(.004,critical*.69/unit);
-    float ring=exp(-abs(q-.005)/ringWidth)*min(1.,.011/ringWidth);
-    result+=vec3(1.,.68,.39)*ring*disk*(1.-.88*acc.a)*(.62-.31*e.x);
     color=packLight(result);
   }`;
 
@@ -288,5 +366,5 @@ const Optics = (() => {
     pixel+=dither*(.009+.015*pixel.g);
     color=vec4(pixel,1.);
   }`;
-  return {vertex,atlas,scene,down,finish};
+  return {vertex,starVertex,starFragment,atlas,scene,down,finish};
 })();
