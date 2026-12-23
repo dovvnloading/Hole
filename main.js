@@ -658,7 +658,7 @@
     if(running && !touched && !fallback())setView('auto');
     // The simpler gas of the fallbacks has no hot interior to look into.
     if(fallback() && light.temperature===lighting.temperature)light.temperature=lighting.temperature=4950;
-    if(page)ranges();
+    ranges();
     updateMotion();
   }
   async function compatibility() {

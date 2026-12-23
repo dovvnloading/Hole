@@ -1,5 +1,5 @@
 // Render stills on a real GPU and compare the shader with kerr.js.
-// Usage: node test/render.cjs [check] [rate] [smoke] [stills:0/3]. The parts
+// Usage: node test/render.cjs [check] [rate] [smoke] [hero] [stills:0/3]. The parts
 // are independent, so CI runs them side by side. Run from the project root.
 const {chromium}=require('playwright-core');
 const fs=require('node:fs');
@@ -122,6 +122,15 @@ async function main() {
       },{s:{...base,...change},W,H,play,turn,rest:smoke?4:Number((parts.find(p=>p.startsWith('rest:'))||'rest:40').slice(5))});
       fs.writeFileSync('results/'+name+'.png',Buffer.from(url.split(',')[1],'base64'));
       console.log('SHOT',name,ms+' ms');
+    }
+    if (has('hero')) {
+      // The startup image and README picture. Copy it over horizon.webp.
+      const url=await page.evaluate(async s=>{
+        for (let i=0;i<32;i++) {gpu.draw(2048,1260,s); await gpu.wait();}
+        gpu.draw(2048,1260,s);
+        return document.querySelector('canvas').toDataURL('image/webp',.86);
+      },base);
+      fs.writeFileSync('results/horizon.webp',Buffer.from(url.split(',')[1],'base64'));
     }
     if (has('rate')) for (const [label,change] of [['default',{}],['tilt',{elevation:32*rad}],['ring',{zoom:3.6}]]) {
       const rate=await page.evaluate(async s=>{

@@ -39,9 +39,10 @@ The simulation shows a black hole of 100 million solar masses in Kerr spacetime.
 - [Light paths](./kerr.js) are integrated for every pixel of every frame. Mino time separates the motion, and two substitutions (inverse radius, and a unit vector on the sphere) leave polynomial equations that stay regular at the poles, turning points and horizon. The fourth-order integrator carries azimuth, frame dragging and light travel time.
 - [The gas](./optics.js) is a volume. Each ray integrates emission and absorption through it. The solver uses the invariance of I/ν³, so Doppler shift, gravitational redshift, beaming and the change of optical depth with viewing direction all come from one frequency ratio. The vertical temperature profile is a grey atmosphere in radiative equilibrium, which darkens the limb.
 - [The disk](./kerr.js) follows the Page–Thorne solution for its temperature, with a small torque at the inner edge as found in magnetised simulations. Inside the last stable orbit the gas falls along its exact geodesic, thins and fades.
-- [Turbulence](./optics.js) moves with the gas. Overlapping generations of eddies follow the orbital motion at each radius, which winds them into trailing filaments. Every sample is evaluated at the time its light was emitted. The eddies are procedural noise, not a magnetohydrodynamic simulation.
-- [The sky](./tools/sky.py) is measured. The Milky Way comes from Gaia, and 238,881 stars with their positions, magnitudes and colors come from Hipparcos and Tycho-2, calibrated to one brightness scale. Fainter stars are statistical. Lensed stars brighten and stretch according to the footprint of the pixel. The sky is exposed much longer than the disk, which would hide it in a real photograph.
-- [Colors](./kerr.js) are integrated from Planck spectra with the CIE 1931 observer. The peak temperature of the disk is a control. The real disk around a hole of this mass would peak in the ultraviolet and look blue-white.
+- [Turbulence](./optics.js) moves with the gas. Overlapping generations of eddies follow the orbital motion at each radius, which winds them into trailing filaments. Small eddies turn over faster than large ones. Every sample is evaluated at the time its light was emitted. The eddies are procedural noise, not a magnetohydrodynamic simulation.
+- [The sky](./tools/sky.py) is measured. The Milky Way comes from Gaia, and 238,881 stars with their positions, magnitudes and colors come from Hipparcos and Tycho-2, calibrated to one brightness scale. Fainter stars are statistical. Lensed stars brighten or fade with the area of their image, and the grid of stars gets coarser where the lens shrinks the sky. The sky is exposed much longer than the disk, which would hide it in a real photograph, and stars get 24 times the exposure of the clouds between them.
+- [Higher-order images](./optics.js) of the disk crowd toward the critical curve and become thinner than a pixel. Pixels there trace six rays instead of one.
+- [Colors](./kerr.js) are integrated from Planck spectra with the CIE 1931 observer. The peak temperature of the disk is a control, set to 4,100 K for its color. The real disk around a hole of this mass would peak in the ultraviolet and look blue-white.
 - [The camera](./renderer.js) accumulates jittered samples along the motion of the gas, scatters a small part of the light across the lens and develops the result on a warm film response.
 - [The inspector](./main.js) reports the first midplane crossing from the double-precision solver. Its measurements exclude texture, transparency, thickness and post-processing.
 
@@ -53,13 +54,15 @@ The [mathematical notes and Lean project](./formal/) cover 25 theorems about the
 
 Open `index.html` directly, or run `python3 -m http.server 8000` in this directory and open [localhost](http://localhost:8000). All runtime assets use relative paths. No build step, API key or package install is required to run the app.
 
-Run the [numerical and packaging tests](./test/field.test.cjs) and the [motion and renderer tests](./test/motion.test.cjs) with Node.js 20 or newer.
+Run the [Kerr tests](./test/kerr.test.cjs), the [fallback and packaging tests](./test/field.test.cjs) and the [motion and renderer tests](./test/motion.test.cjs) with Node.js 20 or newer.
 
 ```sh
 node --test test/*.test.cjs
 ```
 
-The independent radial quadrature comparison uses 280 sample points. The largest observed relative differences were **0.00723% in radius** and **0.00155% in flight time**. These measurements describe the sampled CPU table. They give no worst-case guarantee between samples or for a rendered pixel. See [the proof instructions](./formal/#reproduce-the-checks) to build the mathematical model separately.
+The Kerr solver is compared with a second integrator that shares none of its equations: the Hamiltonian in Cartesian Kerr–Schild coordinates. Over 29 disk crossings at four spins, the largest differences were **4.3 × 10⁻⁷** in relative radius, **2.7 × 10⁻⁵ rad** in azimuth and **8.6 × 10⁻⁴ GM/c³** in delay. The larger steps used on the GPU change the deflection by at most **2.4 × 10⁻⁴ rad** over 240 sampled rays, which is less than a pixel at 1920 × 1080.
+
+For the fallback table, the independent radial quadrature comparison uses 280 sample points. The largest observed relative differences were **0.00723% in radius** and **0.00155% in flight time**. These measurements describe the sampled CPU table. They give no worst-case guarantee between samples or for a rendered pixel. See [the proof instructions](./formal/#reproduce-the-checks) to build the mathematical model separately.
 
 The portable WebAssembly module is included. To rebuild it from the C source, run `tools/build.sh` with Zig 0.13.0 on the path. Serving over HTTP enables workers and WebAssembly.
 
@@ -67,7 +70,9 @@ The portable WebAssembly module is included. To rebuild it from the C source, ru
 
 [Verify optics](https://github.com/dovvnloading/Hole/actions/workflows/verify.yml) runs the numerical and animation tests and compiles the Lean project in a separate job. The audit matches the compiled theorems against the source and checks their axiom dependencies. It fails for a missing audit entry or any dependency outside `propext`, `Classical.choice` and `Quot.sound`.
 
-[Browser measurements](https://github.com/dovvnloading/Hole/actions/workflows/browser.yml) runs Chrome on macOS and Linux for app changes on `main`. Either workflow can also be run from the Actions tab. Both check out the repository at the run's commit. The browser job serves those files on the runner's loopback interface, so its results exclude GitHub Pages network latency.
+[Render](https://github.com/dovvnloading/Hole/actions/workflows/render.yml) draws stills on Metal and Direct3D 11 and keeps them as artifacts for 14 days. It also runs the geodesic part of the shader for 23,040 pixels at four spins and compares every pixel with the double-precision solver. On Direct3D 11 no pixel disagreed about capture, and 99% of the radii agreed within 5 × 10⁻⁶.
+
+[Browser measurements](https://github.com/dovvnloading/Hole/actions/workflows/browser.yml) runs Chrome on macOS and Linux for app changes on `main`. Each workflow can also be run from the Actions tab. All of them check out the repository at the run's commit. The browser job serves those files on the runner's loopback interface, so its results exclude GitHub Pages network latency.
 
 The [browser test](./test/browser.cjs) measures a fixed camera and Auto orbit separately at 1920 × 1080 with default settings. It exercises drag takeover, pan, zoom, pause and resume. When the app picks the software path, a second test exercises the shaders at 640 × 360. The small test establishes shader compatibility only.
 

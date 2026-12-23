@@ -202,7 +202,7 @@ const Optics = (() => {
   const scene = header + kerr + `
   uniform sampler3D gas;
   uniform sampler2D spectral, milky, points;
-  uniform float t, frame, disk, temperature, gain, starlight, quality, sky, drift, sweep;
+  uniform float t, frame, disk, temperature, gain, starlight, quality, spacing, sky, drift, sweep;
   layout(location=0) out vec4 color;
   layout(location=1) out vec4 motion;
   const float HEIGHT=${Kerr.HEIGHT.toFixed(5)};
@@ -232,7 +232,7 @@ const Optics = (() => {
     large=fine=wisp=vec4(0.);
     vec3 norm=vec3(1.e-6);
     float s=lr/BAND, ring=floor(s), f=s-ring;
-    f=f*f*(3.-2.*f);
+    f=smoothstep(.22,.78,f);
     for (int i=0;i<4;i++) {
       float id=ring+float(i>>1), half_=float(i&1);
       float share=(i>>1)==0 ? 1.-f : f;
@@ -422,15 +422,16 @@ const Optics = (() => {
         else if (b.y<0.) hi=min(hi,b.x/(b.x-b.y));
         if (hi>lo) {
           float along=length(n1.xy-n.xy)+abs(log(max(u1,.004)/u)), dz=abs(n1.z-n.z);
-          float s=lo, gap=quality>.5 ? .55 : 1.1;
+          float s=lo;
           // Pace the samples by optical depth, so that the photosphere stays
           // sharp however shallow the line of sight.
           for (int j=0;j<cap && s<hi;j++) {
             vec2 e=envelope(hermite(u,w,u1,w1,s),hermite(n.z,m.z,n1.z,m1.z,s));
-            float dt=min(gap*.12/max(along,1.e-4),gap*1.1*e.y/max(dz,1.e-5));
-            dt=min(max(min(dt,gap/max(e.x*h,1.e-3)),.022),hi-s);
+            float dt=min(spacing*.12/max(along,1.e-4),spacing*1.1*e.y/max(dz,1.e-5));
+            dt=min(max(min(dt,spacing/max(e.x*h,1.e-3)),.022),hi-s);
             float at=s+dt*dither;
             s+=dt;
+            if (e.x*h*dt<6.e-4) continue;
             float x=hermite(u,w,u1,w1,at), y=mix(w,w1,at);
             if (x*RIM<=1. || x*table.x>=1.) continue;
             vec3 d=normalize(hermite(n,m,n1,m1,at));
@@ -574,6 +575,7 @@ const Optics = (() => {
     // the toe keeps the shadows black.
     x*=.84+1.64/(1.+6.*luma(x));
     x*=vec3(1.08,.94,.89);
+    x=max(vec3(0.),mix(vec3(luma(x)),x,1.10));
     vec3 y=x*(2.32*x+.023)/(x*(2.29*x+.67)+.15);
     return pow(clamp(y,vec3(0.),vec3(1.)),vec3(.454545));
   }
@@ -582,7 +584,7 @@ const Optics = (() => {
     // Light scattered in the lens glows around the highlights. The faint
     // veil it leaves over the rest of the frame is dropped, so black is black.
     float veil=luma(g);
-    c+=.11*bloom*veil/((veil+.22)*(1.+.30*veil))*g*vec3(1.45,1.,.66);
+    c+=.13*bloom*veil/((veil+.22)*(1.+veil))*g*vec3(1.45,1.,.66);
     c*=exposure*(1.-.6*dot(uv-.5,uv-.5));
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     vec3 v=film(c);

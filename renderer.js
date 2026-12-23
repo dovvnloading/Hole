@@ -215,7 +215,8 @@ function makeRenderer(canvas, changed = () => {}) {
     frame = (frame+1)%4096;
     const jitter = [halton(frame%64+1,2)-.5,halton(frame%64+1,3)-.5];
     pass('scene', scene, maps, {...s, jitter, frame, table, sky, drift, sweep:prior ? s.bearing-prior.bearing : 0,
-      gain:.42/(Kerr.luminance(s.temperature*meter)**.7*Kerr.luminance(s.temperature)**.3)});
+      gain:.42/(Kerr.luminance(s.temperature*meter)**.62*Kerr.luminance(s.temperature)**.38),
+      spacing:s.quality < .5 ? 1.2 : s.fine ? .55 : .9});
     const [past, next] = history;
     pass('resolve', next, {current:scene.tex[0],vectors:scene.tex[1],past:past.tex[0]}, {
       resolution:[w,h], jitter, cap, clip:fixed ? 0 : 1.3, pan:s.pan, roll:s.roll, zoom:s.zoom,
@@ -283,11 +284,11 @@ function makeRenderer(canvas, changed = () => {}) {
     try {
       prior = null;
       for (let i = 0; i < 32; i++) {
-        draw(w,h,{...state,quality:1},1);
+        draw(w,h,{...state,quality:1,fine:true},1);
         await wait();
         if (gl.isContextLost()) throw Error('Context lost');
       }
-      draw(w,h,{...state,quality:1},1);
+      draw(w,h,{...state,quality:1,fine:true},1);
       canvas.toBlob(save,'image/png');
     } catch (e) {
       console.warn('Photograph unavailable',e);
