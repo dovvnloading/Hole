@@ -229,7 +229,7 @@ function makeRenderer(canvas, changed = () => {}) {
       pass('up', scatter[i], {source:levels[i].tex[0],coarse:source.tex[0]}, {texel:[1/source.w,1/source.h],gain:.62});
       source = scatter[i];
     }
-    pass('finish', null, {source:next.tex[0],glow:source.tex[0]}, {bloom:s.bloom,exposure:s.exposure});
+    pass('finish', null, {source:next.tex[0],glow:source.tex[0],broad:(scatter[Math.min(3,levels.length-2)] || source).tex[0]}, {bloom:s.bloom,exposure:s.exposure});
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
     if (fence) queue.push(fence);
   }

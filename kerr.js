@@ -16,8 +16,9 @@
 const Kerr = (() => {
   const {sqrt,cos,sin,acos,cbrt,log,exp,abs,min,max,sign,hypot,atan2,PI} = Math;
   const MAX_SPIN = .998, RIM = 38, SIZE = 1024;
-  // Half-angle scale of the gas and the vertical optical depth at its peak.
-  const ASPECT = .017;
+  // Scale height of the gas in M. Radiation supports the inner disk at a
+  // nearly constant height, so it looks thinner toward the rim.
+  const HEIGHT = .42;
   // Torque at the inner edge as a fraction of the angular momentum there.
   // Magnetised disk simulations find a few percent. Zero is Page-Thorne.
   const STRESS = .012;
@@ -72,7 +73,7 @@ const Kerr = (() => {
   const smooth = (a,b,x) => {const t=min(1,max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
   // Radial structure sampled uniformly in log r. Row 0: effective temperature
   // relative to its maximum, u^t, u^φ, u^r. Row 1: column density, angular
-  // speed, fractional inflow rate, and the local orbital period scale.
+  // speed, fractional inflow rate, and scale height over radius.
   function structure(a) {
     const edge=isco(a), start=horizon(a)*1.004, range=log(RIM/start);
     const out=new Float32Array(SIZE*8);
@@ -92,7 +93,8 @@ const Kerr = (() => {
         T=atEdge*column**(1/12);
       }
       out.set([T,v.ut,v.up,v.ur],4*i);
-      out.set([column,v.up/v.ut,-v.ur/(v.ut*r),1/(r**1.5+a)],4*(SIZE+i));
+      const height=HEIGHT*(.2+.8*max(0,1-sqrt(edge/r)));
+      out.set([column,v.up/v.ut,-v.ur/(v.ut*r),height/r],4*(SIZE+i));
     }
     return {data:out,start,range,edge,peak};
   }
@@ -240,6 +242,6 @@ const Kerr = (() => {
         temperature:s.temperature*hit.g*((hit.r<edge?rim:flux(hit.r,s.spin))/peak)**.25}))};
   }
 
-  return {MAX_SPIN,RIM,SIZE,ASPECT,STRESS,FRAME,COLD,SPAN,horizon,inner,isco,circular,flow,flux,structure,
+  return {MAX_SPIN,RIM,SIZE,HEIGHT,STRESS,FRAME,COLD,SPAN,horizon,inner,isco,circular,flow,flux,structure,
     blackbody,luminance,spectrum,pixel,launch,aim,singular,trace,crossings,shift,inspect,hermite};
 })();

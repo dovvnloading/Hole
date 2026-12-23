@@ -199,7 +199,7 @@ const Optics = (() => {
   uniform float t, frame, disk, temperature, gain, starlight, quality, sky, drift, sweep;
   layout(location=0) out vec4 color;
   layout(location=1) out vec4 motion;
-  const float ASPECT=${Kerr.ASPECT.toFixed(5)};
+  const float HEIGHT=${Kerr.HEIGHT.toFixed(5)};
   const float BAND=.40, BIRTH=.7, LIFE=3.3;
 
   vec3 blackbody(float T) {
@@ -251,37 +251,46 @@ const Optics = (() => {
     large*=k; fine*=k; wisp*=k;
   }
 
+  float opacity(float x,float column) {return 16.*column*pow(6.*x,.75);}
+  float layers(float z) {return exp(-.5*z*z)+.018*exp(-.9*abs(z));}
+  // Extinction of the smooth disk per unit Mino time, to pace the samples.
+  vec2 envelope(float x,float nz) {
+    if (x*RIM<=1. || x*table.x>=1.) return vec2(0.,1.);
+    vec4 flow=look(-log(x*table.x)/table.y,1);
+    return vec2(1.2*opacity(x,flow.x)*layers(nz/flow.w)/(2.5066*flow.w*x),flow.w);
+  }
+
   // Emission, absorption and frequency shift at one point in the gas. The
   // photon number per phase-space cell I/nu^3 is invariant along the path,
   // so a black body at T is seen as an exact black body at g T.
   vec4 sampleGas(float x,float y,vec3 d,vec2 regular,float path,float footprint,
                  out vec4 trace) {
     trace=vec4(0.);
-    float r=1./x, zeta=d.z/ASPECT;
-    if (r>=RIM || r<=table.x || abs(zeta)>3.6) return vec4(0.);
+    float r=1./x;
+    if (r>=RIM || r<=table.x) return vec4(0.);
     float lr=log(r), at=log(r/table.x)/table.y;
     vec4 body=look(at,0), flow=look(at,1);
+    float zeta=d.z/flow.w;
+    if (abs(zeta)>4.5) return vec4(0.);
     vec2 lag=clocks(regular,x,y);
     float phi=atan(d.y,d.x)-lag.x;
     float g=shift(x,y,body);
     float moving=1./(g*energy);
     vec4 large,fine,wisp;
     turbulence(lr,phi,flow,zeta,t-lag.y,footprint,large,fine,wisp);
-    float clump=.50*large.r+.42*large.g+.46*fine.g+.36*fine.r+.34*wisp.g+.24*wisp.b;
+    float clump=.50*large.r+.42*large.g+.46*fine.g+.36*fine.r+.42*wisp.g+.30*wisp.b;
     // Wisps at the rim: thinning gas breaks up along the same structures.
     float ragged=mix(1.9,1.05,smoothstep(0.,.75,flow.x));
     float density=exp(ragged*clump-.5*ragged*ragged*.92);
     float height=zeta+.30*large.a;
-    float layer=exp(-.5*height*height)+.018*exp(-.9*abs(zeta));
-    float depth=16.*flow.x*pow(6.*x,.75);
-    float H=ASPECT*r;
+    float layer=layers(height), depth=opacity(x,flow.x), H=flow.w*r;
     float thick=depth*density*layer/(2.5066*H)*moving*(r*r+a2*d.z*d.z)*path;
     float alpha=1.-exp(-thick);
     // Grey atmosphere in radiative equilibrium. Deeper layers are hotter,
     // which darkens the limb without an assumed angular law.
     float above=depth*.5*exp(-.7*abs(height)-.38*height*height);
     float warm=sqrt(sqrt(.75*(min(above,5.)+.6667)));
-    float heat=exp(.105*(.55*large.a+.45*large.g+.60*fine.a+.62*fine.g+.50*wisp.g)-.012);
+    float heat=exp(.115*(.50*large.a+.45*large.g+.60*fine.a+.70*fine.g+.72*wisp.g+.3*wisp.r)-.015);
     float kelvin=temperature*body.x*warm*heat*g*.93;
     trace=vec4(r,phi,lag.y,flow.y);
     return vec4(blackbody(kelvin)*gain*disk,alpha*sat(disk*4.));
@@ -350,12 +359,13 @@ const Optics = (() => {
         float flux=exp2(1.993157-20.595976*star.b);
         float T=2000.*exp(star.a*2.995732)*blue;
         vec3 tint=blackbody(T);
-        stars+=tint/max(1.e-4,luma(tint))*flux*exp(-r2*1.05);
+        stars+=tint/max(1.e-4,luma(tint))*flux*exp(-r2*1.6);
       }
       // 4044 zero-magnitude stars per steradian is white in the diffuse map.
-      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))/(2.992*pitch*pitch*4044.);
+      // Points get twice the exposure so they stand out from the clouds.
+      light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*2.*1.6/(PI*pitch*pitch*4044.);
     }
-    return light*starlight*sky*.035;
+    return light*starlight*sky*.045;
   }
 
   void main() {
@@ -371,29 +381,36 @@ const Optics = (() => {
     vec4 mean=vec4(0.);
     vec2 heading=vec2(0.);
     float total=1.e-7;
-    float slab=3.6*ASPECT;
-    int cap=quality>.5 ? 16 : 8;
+    float slab=3.4*HEIGHT;
+    int cap=quality>.5 ? 26 : 13;
     for (int i=0;i<150;i++) {
       advance();
       if (disk>.001 && max(u,u1)*RIM>1. && min(u,u1)*table.x<1.) {
-        float dz=n1.z-n.z, lo=0., hi=1.;
-        if (abs(dz)>1.e-5) {
-          float a=(-slab-n.z)/dz, b=(slab-n.z)/dz;
-          lo=sat(min(a,b)); hi=sat(max(a,b));
-        } else if (abs(n.z)>slab) hi=0.;
+        // Clip the step to a flat slab |r cos θ| < z. In terms of u = 1/r both
+        // faces are smooth functions of the step.
+        vec2 a=vec2(n.z,n1.z)-slab*vec2(u,max(u1,0.)), b=vec2(n.z,n1.z)+slab*vec2(u,max(u1,0.));
+        float lo=0., hi=1.;
+        if (a.x>0.) lo=a.y>0. ? 2. : a.x/(a.x-a.y);
+        else if (a.y>0.) hi=a.x/(a.x-a.y);
+        if (b.x<0.) lo=b.y<0. ? 2. : max(lo,b.x/(b.x-b.y));
+        else if (b.y<0.) hi=min(hi,b.x/(b.x-b.y));
         if (hi>lo) {
-          float across=abs(dz)*(hi-lo)/(ASPECT*(quality>.5 ? .46 : .8));
-          float along=(length(n1.xy-n.xy)+abs(log(max(u1,.004)/u)))*(hi-lo)/.055;
-          int count=clamp(int(ceil(max(across,along))),1,cap);
-          float dt=(hi-lo)/float(count);
-          for (int j=0;j<count;j++) {
-            float s=lo+dt*(float(j)+dither);
-            float x=hermite(u,w,u1,w1,s), y=mix(w,w1,s);
+          float along=length(n1.xy-n.xy)+abs(log(max(u1,.004)/u)), dz=abs(n1.z-n.z);
+          float s=lo, gap=quality>.5 ? .55 : 1.1;
+          // Pace the samples by optical depth, so that the photosphere stays
+          // sharp however shallow the line of sight.
+          for (int j=0;j<cap && s<hi;j++) {
+            vec2 e=envelope(hermite(u,w,u1,w1,s),hermite(n.z,m.z,n1.z,m1.z,s));
+            float dt=min(gap*.12/max(along,1.e-4),gap*1.1*e.y/max(dz,1.e-5));
+            dt=min(max(min(dt,gap/max(e.x*h,1.e-3)),.022),hi-s);
+            float at=s+dt*dither;
+            s+=dt;
+            float x=hermite(u,w,u1,w1,at), y=mix(w,w1,at);
             if (x*RIM<=1. || x*table.x>=1.) continue;
-            vec3 d=normalize(hermite(n,m,n1,m1,s));
+            vec3 d=normalize(hermite(n,m,n1,m1,at));
             float reach=h*dt*length(m)*.05;
             vec4 trace;
-            vec4 g=sampleGas(x,y,d,mix(q,q1,s),h*dt,pitch*station*x+reach,trace);
+            vec4 g=sampleGas(x,y,d,mix(q,q1,at),h*dt,pitch*station*x+reach,trace);
             float k=through*g.a;
             light+=k*g.rgb;
             through*=1.-g.a;
@@ -401,6 +418,7 @@ const Optics = (() => {
             total+=weight;
             mean+=weight*vec4(trace.x,trace.z,trace.w,0.);
             heading+=weight*vec2(cos(trace.y),sin(trace.y));
+            if (through<.004) break;
           }
           if (through<.004) break;
         }
@@ -516,32 +534,27 @@ const Optics = (() => {
   }`;
 
   const finish = header + `
-  uniform sampler2D source, glow;
+  uniform sampler2D source, glow, broad;
   uniform float bloom, exposure;
   out vec4 color;
-  // AgX display transform by Troy Sobotka, polynomial fit by Benjamin
-  // Wrensch. Bright saturated light rolls off to white as film does.
-  vec3 agx(vec3 v) {
-    const mat3 into=mat3(.842479062253094,.0423282422610123,.0423756549057051,
-      .0784335999999992,.878468636469772,.0784336,
-      .0792237451477643,.0791661274605434,.879142973793104);
-    const mat3 back=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,
-      -.0980208811401368,1.15190312990417,-.0980434501171241,
-      -.0990297440797205,-.0989611768448433,1.15107367264116);
-    v=clamp((log2(max(into*v,1.e-10))+12.47393)/16.5,0.,1.);
-    vec3 x=v*v, y=x*x;
-    v=15.5*y*x-40.14*y*v+31.96*y-6.868*x*v+.4298*x+.1191*v-.00232;
-    // A little contrast and saturation, comparable to a slide film.
-    v=pow(max(v,0.),vec3(1.18));
-    v=mix(vec3(luma(v)),v,1.3);
-    return clamp(back*v,0.,1.);
+  // ACES reference and output transforms, fit by Stephen Hill. Bright
+  // saturated light passes through yellow to white, as it does on film.
+  vec3 film(vec3 v) {
+    const mat3 into=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777);
+    const mat3 back=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
+    v=into*v;
+    v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
+    v=clamp(back*v,0.,1.);
+    return mix(12.92*v,1.055*pow(v,vec3(1./2.4))-.055,step(.0031308,v));
   }
   void main() {
-    vec3 c=textureLod(source,uv,0.).rgb;
-    vec3 g=textureLod(glow,uv,0.).rgb;
-    c=mix(c,g,clamp(.075*bloom,0.,.5));
-    c*=3.2*exposure*(1.-.42*dot(uv-.5,uv-.5));
-    vec3 v=agx(c);
+    vec3 c=mix(textureLod(source,uv,0.).rgb,textureLod(glow,uv,0.).rgb,clamp(.075*bloom,0.,.5));
+    c*=1.5*exposure*(1.-.42*dot(uv-.5,uv-.5));
+    // Mild local exposure, like dodging a print. The beamed side is over a
+    // hundred times brighter than the receding rim.
+    float around=luma(textureLod(broad,uv,0.).rgb)*1.5*exposure;
+    c*=clamp(pow((around+.03)/.40,-.24),.55,1.8);
+    vec3 v=film(c);
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     color=vec4(v+d/255.,1.);
   }`;
