@@ -138,6 +138,12 @@ const Optics = (() => {
     if (w>=0. && w1<0.) turn=singular(hermite(u,w,u1,w1,w/(w-w1)));
   }
   void accept() {u=u1; w=w1; n=n1; m=m1; q=q1;}
+  // Smallest squared radial speed on the way in. It vanishes on the critical
+  // curve, where light circles the hole forever.
+  float margin() {
+    float x=-2.*c1/(c2+sqrt(max(0.,c2*c2-4.*c1*c3)));
+    return 1.+x*x*(c1+x*(c2/1.5+x*.5*c3));
+  }
   // Azimuth lag and light travel time since the camera.
   vec2 clocks(vec2 regular,float x,float y) {
     vec2 s=singular(x);
@@ -328,18 +334,23 @@ const Optics = (() => {
   }
   // The observed sky. Surface brightness is conserved by the lens. Points
   // gain flux as their image grows, through the exact pixel footprint.
-  vec3 heavens(vec3 d,vec3 dx,vec3 dy) {
+  vec3 heavens(vec3 d,vec3 dx,vec3 dy,bool whole) {
     // Tilt the spin axis against the galactic plane.
     const mat3 tilt=mat3(${Sky.tilt.flat().map(v=>v.toFixed(9)).join()});
     d=tilt*d; dx=tilt*dx; dy=tilt*dy;
     float blue=1./energy;
-    float span=max(length(dx),length(dy));
+    float span=whole ? max(length(dx),length(dy)) : 4.*pitch;
     vec2 p=vec2(.5-atan(d.y,d.x)/TAU,.5-asin(clamp(d.z,-1.,1.))/PI);
     float lod=max(0.,log2(span*float(textureSize(milky,0).x)/TAU));
     vec3 light=cloud(p,lod)*sq(sq(blue));
-    float cells=float(textureSize(points,0).x), cell=1.7/cells;
-    float resolved=1.-smoothstep(.45,1.1,span*2.6/cell);
+    // Pick the grid whose cells are as large as the image of a star. Stars that
+    // are missing from the next coarser grid fade out before the switch.
+    float reach=log2(2.65*span*float(textureSize(points,0).x)/1.2);
+    float resolved=whole ? 1.-smoothstep(5.,6.,reach) : 0.;
     if (resolved>0.) {
+      int level=max(0,int(ceil(reach)));
+      float keep=smoothstep(0.,1.,float(level)-reach);
+      float cells=float(textureSize(points,level).x);
       float xx=dot(dx,dx),yy=dot(dy,dy),xy=dot(dx,dy);
       float floorArea=sq(.10*pitch*pitch);
       float det=max(xx*yy-xy*xy,floorArea);
@@ -354,14 +365,15 @@ const Optics = (() => {
         if (c.x>=size.x) c=ivec2(2*size.x-1-c.x,size.y-1-c.y);
         if (c.y<0) c=ivec2(size.x-1-c.x,-1-c.y);
         if (c.y>=size.y) c=ivec2(size.x-1-c.x,2*size.y-1-c.y);
-        vec4 star=texelFetch(points,c,0);
+        vec4 star=texelFetch(points,c,level);
         if (star.b==0.) continue;
         vec3 e=unfold((vec2(c)+star.rg)/cells*2.-1.)-d;
         vec2 b=vec2(dot(dx,e),dot(dy,e));
         vec2 z=vec2(yy*b.x-xy*b.y,xx*b.y-xy*b.x)/det;
         float r2=dot(z,z);
-        if (r2>14.) continue;
+        if (r2>7.) continue;
         float flux=exp2(1.993157-20.595976*star.b);
+        if (keep<1. && any(notEqual(texelFetch(points,c>>1,level+1).ba,star.ba))) flux*=keep;
         float T=2000.*exp(star.a*2.995732)*blue;
         vec3 tint=blackbody(T);
         stars+=tint/max(1.e-4,luma(tint))*flux*exp(-r2*1.6);
@@ -371,7 +383,7 @@ const Optics = (() => {
       light+=stars*resolved*min(magnify,40.)*sq(sq(blue))*60.*1.6/(PI*pitch*pitch*4044.);
     }
     // Keep the sky neutral under the warm balance of the film.
-    return light*starlight*sky*.017*vec3(.84,1.,1.16);
+    return light*starlight*sky*.014*vec3(.84,1.,1.16);
   }
 
   void main() {
@@ -380,15 +392,22 @@ const Optics = (() => {
     launch(pixel,angle);
     // Interleaved gradient noise, shifted by the golden ratio every frame.
     float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+frame*.61803399);
-    vec3 light=vec3(0.);
-    float through=1.;
-    bool out_=false;
-    vec3 direction=n;
+    // Images of the disk crowd together toward the critical curve and get
+    // thinner than a pixel. Average several rays there.
+    int rays=abs(margin())<1.1*pitch*station ? (quality>.5 ? 6 : 3) : 1;
+    vec3 light=vec3(0.), direction=n;
+    float open=0., clear=0.;
     vec4 mean=vec4(0.);
     vec2 heading=vec2(0.);
     float total=1.e-7;
     float slab=3.4*HEIGHT;
     int cap=quality>.5 ? 26 : 13;
+    for (int ray=0;ray<rays;ray++) {
+    if (ray>0) {
+      launch(pixel+fract(vec2(.754878,.569840)*float(ray)+dither)-.5,angle);
+      dither=fract(dither+.61803399);
+    }
+    float through=1.;
     for (int i=0;i<150;i++) {
       advance();
       if (disk>.001 && max(u,u1)*RIM>1. && min(u,u1)*table.x<1.) {
@@ -429,13 +448,19 @@ const Optics = (() => {
           if (through<.004) break;
         }
       }
-      if (u1<=0.) {direction=escape(); out_=true; break;}
+      if (u1<=0.) {direction=escape(); open+=through; break;}
       if (u1*outer>=.9995) break;
       accept();
     }
-    // Screen derivatives must be taken in uniform control flow.
+    clear+=through;
+    }
+    light/=float(rays); open/=float(rays); clear/=float(rays);
+    // Screen derivatives must be taken in uniform control flow. They mean
+    // nothing where a neighbor ended in the gas or in the hole.
     vec3 dx=dFdx(direction), dy=dFdy(direction);
-    if (out_ && through>.004) light+=through*heavens(direction,dx,dy);
+    float whole=open>.004 && rays==1 ? 1. : 0.;
+    bool even=whole>.5 && abs(dFdx(whole))+abs(dFdy(whole))<.5;
+    if (open>.004) light+=open*heavens(direction,dx,dy,even);
 
     // Where was this light in the previous frame? Solve for the screen
     // displacement that keeps the radius and advances the orbital phase.
@@ -453,7 +478,7 @@ const Optics = (() => {
     float size=length(shiftPixels);
     if (!(size<48.)) shiftPixels=vec2(0.);
     color=vec4(min(light,vec3(6.e4)),1.);
-    motion=vec4(shiftPixels/resolution,1.-through,1.);
+    motion=vec4(shiftPixels/resolution,1.-clear,1.);
   }`;
 
   // Temporal reconstruction. Jittered samples accumulate on the output grid

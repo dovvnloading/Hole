@@ -215,13 +215,23 @@ test('the sky grid is complete and its frame is orthonormal',()=>{
   const bytes=fs.readFileSync(path.join(__dirname,'..','stars.bin'));
   assert.equal(bytes.length%6,0);
   assert.ok(bytes.length/6>200000);
-  const {map}=Sky.build(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length),new Uint8ClampedArray(256*128*4).fill(40));
+  const {levels}=Sky.build(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length),new Uint8ClampedArray(256*128*4).fill(40));
   // Sirius: galactic l = 227.23, b = -8.89, V = -1.46.
   const l=227.23*Math.PI/180,b=-8.89*Math.PI/180;
   const d=[Math.cos(b)*Math.cos(l),Math.cos(b)*Math.sin(l),Math.sin(b)], k=Math.abs(d[0])+Math.abs(d[1])+Math.abs(d[2]);
   const x=(1-Math.abs(d[1]/k))*-1, y=(1-Math.abs(d[0]/k))*-1;
-  let best=255;
-  const cx=Math.floor((x*.5+.5)*Sky.SIZE), cy=Math.floor((y*.5+.5)*Sky.SIZE);
-  for (let j=-3;j<=3;j++) for (let i=-3;i<=3;i++) best=Math.min(best,map[4*((cy+j)*Sky.SIZE+cx+i)+2]||255);
-  assert.ok(best<=2,'Sirius is missing, brightest '+best);
+  // It must keep its place in every coarser grid that the lens may ask for.
+  levels.forEach((map,level)=>{
+    const size=Sky.SIZE>>level, px=(x*.5+.5)*size, py=(y*.5+.5)*size;
+    assert.equal(map.length,4*size*size);
+    let best=255,off=9;
+    for (let j=-3;j<=3;j++) for (let i=-3;i<=3;i++) {
+      const cx=Math.floor(px)+i, cy=Math.floor(py)+j, k=4*(cy*size+cx);
+      if (cx<0||cy<0||cx>=size||cy>=size||!map[k+2]||map[k+2]>=best) continue;
+      best=map[k+2];
+      off=Math.hypot(cx+map[k]/256-px,cy+map[k+1]/256-py)/size;
+    }
+    assert.ok(best<=2,'Sirius is missing from grid '+size+', brightest '+best);
+    assert.ok(off<.002,'Sirius moved by '+off+' in grid '+size);
+  });
 });

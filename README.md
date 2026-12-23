@@ -34,7 +34,7 @@ The app times a small render after shader warmup to detect slow WebGL drivers. M
 
 ## The model
 
-The simulation shows a black hole of 100 million solar masses in Kerr spacetime. The spin runs from −0.998 (the disk orbits against the hole) through 0 to 0.998, the limit reached by a hole fed from a radiating disk. The default is 0.7. The camera belongs to an observer with zero angular momentum, 48 Schwarzschild radii away by default.
+The simulation shows a black hole of 100 million solar masses in Kerr spacetime. The spin runs from −0.998 (the disk orbits against the hole) through 0 to 0.998, the limit reached by a hole fed from a radiating disk. The default is 0.5. The camera belongs to an observer with zero angular momentum, 48 Schwarzschild radii away by default.
 
 - [Light paths](./kerr.js) are integrated for every pixel of every frame. Mino time separates the motion, and two substitutions (inverse radius, and a unit vector on the sphere) leave polynomial equations that stay regular at the poles, turning points and horizon. The fourth-order integrator carries azimuth, frame dragging and light travel time.
 - [The gas](./optics.js) is a volume. Each ray integrates emission and absorption through it. The solver uses the invariance of I/ν³, so Doppler shift, gravitational redshift, beaming and the change of optical depth with viewing direction all come from one frequency ratio. The vertical temperature profile is a grey atmosphere in radiative equilibrium, which darkens the limb.

@@ -82,7 +82,7 @@ const Kerr = (() => {
     const atEdge=(flux(edge*1.0000001,a)/peak)**.25;
     for (let i=0;i<SIZE;i++) {
       const r=start*exp(range*i/(SIZE-1)), v=flow(r,a);
-      let T,column=1-smooth(.30,1,log(r/6)/log(RIM/6));
+      let T,column=1-smooth(.12,.95,log(r/6)/log(RIM/6));
       if (r>=edge) T=(flux(r,a)/peak)**.25;
       else {
         // Mass conservation thins the falling gas. It cools along a radiative

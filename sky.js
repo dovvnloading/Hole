@@ -55,7 +55,29 @@ const Sky = (() => {
         map[k+3]=log(T/2000)/log(20)*255;
       }
     }
-    return {map,size:SIZE};
+    return {map,size:SIZE,levels:pyramid(map)};
+  }
+  // Coarser grids for views where the lens shrinks the sky. Each cell keeps
+  // the brightest star of the four below it.
+  function pyramid(map) {
+    const levels=[map];
+    for (let size=SIZE>>1;size>=16;size>>=1) {
+      const from=levels[levels.length-1], to=new Uint8Array(size*size*4);
+      for (let j=0;j<size;j++) for (let i=0;i<size;i++) {
+        let best=-1, light=256;
+        for (let n=0;n<4;n++) {
+          const k=4*((2*j+(n>>1))*2*size+2*i+(n&1)), v=from[k+2];
+          if (v && v<light) { light=v; best=n; }
+        }
+        if (best<0) continue;
+        const k=4*((2*j+(best>>1))*2*size+2*i+(best&1)), o=4*(j*size+i);
+        to[o]=(from[k]>>1)+128*(best&1);
+        to[o+1]=(from[k+1]>>1)+128*(best>>1);
+        to[o+2]=from[k+2]; to[o+3]=from[k+3];
+      }
+      levels.push(to);
+    }
+    return levels;
   }
   return {build,tilt,SIZE};
 })();

@@ -141,7 +141,7 @@ function makeRenderer(canvas, changed = () => {}) {
     const ctx = small.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(image,0,0,256,128);
     const glow = ctx.getImageData(0,0,256,128).data;
-    const {map, size} = await chart(stars, glow);
+    const {levels:stack, size} = await chart(stars, glow);
     if (disposed || gl.isContextLost()) return;
     gl.deleteTexture(maps.milky);
     gl.deleteTexture(maps.points);
@@ -149,8 +149,9 @@ function makeRenderer(canvas, changed = () => {}) {
     gl.texImage2D(T, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
     gl.generateMipmap(T);
     image.close();
-    maps.points = texture(T, gl.NEAREST);
-    gl.texImage2D(T, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, map);
+    maps.points = texture(T, gl.NEAREST_MIPMAP_NEAREST);
+    gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, stack.length-1);
+    stack.forEach((data,i) => gl.texImage2D(T, i, gl.RGBA8, size>>i, size>>i, 0, gl.RGBA, gl.UNSIGNED_BYTE, data));
     sky = 1;
     prior = null;
     changed();
@@ -214,7 +215,7 @@ function makeRenderer(canvas, changed = () => {}) {
     frame = (frame+1)%4096;
     const jitter = [halton(frame%64+1,2)-.5,halton(frame%64+1,3)-.5];
     pass('scene', scene, maps, {...s, jitter, frame, table, sky, drift, sweep:prior ? s.bearing-prior.bearing : 0,
-      gain:.62/Kerr.luminance(s.temperature*meter)});
+      gain:.46/Kerr.luminance(s.temperature*meter)});
     const [past, next] = history;
     pass('resolve', next, {current:scene.tex[0],vectors:scene.tex[1],past:past.tex[0]}, {
       resolution:[w,h], jitter, cap, clip:fixed ? 0 : 1.3, pan:s.pan, roll:s.roll, zoom:s.zoom,

@@ -19,14 +19,14 @@ const server=http.createServer((req,res)=>{
   fs.createReadStream(file).pipe(res);
 });
 const rad=Math.PI/180;
-const base={elevation:5.15*rad,bearing:0,roll:3.4*rad,zoom:1,pan:[0,0],spin:.7,distance:96,t:66,
-  disk:1,bloom:1,temperature:4800,starlight:1,exposure:1,quality:1};
+const base={elevation:5.15*rad,bearing:0,roll:3.4*rad,zoom:1,pan:[0,0],spin:.5,distance:96,t:66,
+  disk:1,bloom:1,temperature:4500,starlight:1,exposure:1,quality:1};
 // `play` renders consecutive real-time frames. The rest converge at rest.
 const shots=[
   ['live',{},{play:30}],['default',{}],['edge',{elevation:0,roll:0,zoom:1.11}],['pole',{elevation:89.9*rad,roll:0,zoom:.62}],
   ['tilt',{elevation:32*rad,bearing:.9}],['fast',{spin:.998,elevation:12*rad,zoom:1.5}],['still',{spin:0}],
   ['retrograde',{spin:-.9,elevation:14*rad}],['ring',{zoom:3.6,elevation:9*rad}],['close',{distance:30,elevation:10*rad,zoom:.5}],
-  ['lens',{disk:0,zoom:.8}],['half',{spin:.5}],['slow',{spin:.3}],['orbiting',{elevation:18*rad},{play:30,turn:.0004}]
+  ['lens',{disk:0,zoom:.8}],['seven',{spin:.7}],['slow',{spin:.3}],['orbiting',{elevation:18*rad},{play:30,turn:.0004}]
 ];
 async function compare(page) {
   return page.evaluate(base=>{

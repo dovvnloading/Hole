@@ -14,7 +14,7 @@ self.onmessage = ({data}) => {
   }
   if(type==='sky'){
     const result=Sky.build(data.stars,data.glow);
-    postMessage(result,[result.map.buffer]);
+    postMessage(result,result.levels.map(a=>a.buffer));
     return;
   }
   if(type==='init'){
