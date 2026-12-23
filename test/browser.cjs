@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 
 const types = {'.js':'text/javascript','.html':'text/html','.css':'text/css',
-  '.wasm':'application/wasm','.webp':'image/webp','.svg':'image/svg+xml'};
+  '.wasm':'application/wasm','.bin':'application/octet-stream','.webp':'image/webp','.svg':'image/svg+xml'};
 const server = http.createServer((req,res) => {
   const file = new URL(req.url,'http://localhost').pathname.slice(1) || 'index.html';
   const type = types[path.extname(file)];

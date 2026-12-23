@@ -18,7 +18,7 @@ body, h1, h2, dl, dd, button { margin:0; padding:0 }
 body { overflow:hidden; overscroll-behavior:none; user-select:none; -webkit-user-select:none }
 [hidden], .defs { display:none !important }
 main, #space, #hud { position:fixed; inset:0; width:100%; height:100% }
-main { background:#050609 url('horizon.webp?v=5') center / cover no-repeat }
+main { background:#050609 url('horizon.webp?v=6') center / cover no-repeat }
 #space { display:block; outline:0; touch-action:none; cursor:grab; opacity:0; transition:opacity .42s }
 #space.ready { opacity:1 }
 #space.drag { cursor:grabbing }

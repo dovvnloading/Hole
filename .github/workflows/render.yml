@@ -1,0 +1,35 @@
+name: Render
+# Stills from a hardware GPU, plus a comparison of the shader with the
+# double-precision solver. Windows checks the Direct3D shader compiler.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['*.js', '*.html', '*.bin', '*.webp', test/render.cjs, .github/workflows/render.yml]
+permissions:
+  contents: read
+concurrency:
+  group: render-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  stills:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Metal, os: macos-15, id: metal, parts: 'check stills:0/1'}
+          - {name: Direct3D 11, os: windows-2025, id: d3d11, parts: smoke}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+      - run: node test/render.cjs ${{ matrix.parts }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.id }}
+          path: results/
+          retention-days: 14

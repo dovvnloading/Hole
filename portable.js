@@ -12,7 +12,7 @@ function dispatch(worker,message) {
     worker.postMessage(message,buffer ? [buffer] : []);
   });
 }
-const computeWorker = () => new Worker('worker.js?v=5');
+const computeWorker = () => new Worker('worker.js?v=6');
 
 async function prepareScene(portable) {
   if(typeof Worker!=='undefined' && location.protocol!=='file:'){

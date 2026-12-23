@@ -204,7 +204,7 @@ test('workers and their dependencies resolve under the Pages project path', () =
   });
   assert.match(url,/^worker\.js\?v=\d+$/);
   vm.runInContext(read(url.split('?')[0]),context);
-  assert.deepEqual(paths,['field.js','flow.js','kernel.js']);
+  assert.deepEqual(paths,['field.js','flow.js','kernel.js','sky.js']);
   assert.equal(typeof context.self.onmessage,'function');
   assert.equal(vm.runInContext('typeof Kernel.raster',context),'function');
   assert.equal(vm.runInContext('typeof Flow.support',context),'function');

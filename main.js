@@ -7,8 +7,10 @@
   const rad = Math.PI / 180;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const origin = {elevation:5.15, bearing:0, roll:3.4, zoom:1, panX:0, panY:0};
-  const lighting = {disk:1, bloom:1, temperature:4950, starlight:1, exposure:1};
-  const lens = {...origin}, target = {...origin}, light = {...lighting};
+  const lighting = {disk:1, bloom:1, temperature:4100, starlight:1, exposure:1};
+  // Spin is J/M² along the disk axis. Distance is in Schwarzschild radii.
+  const nature = {spin:.5, distance:48};
+  const lens = {...origin}, target = {...origin}, light = {...lighting}, hole = {...nature}, near = {...nature};
   const views = {
     orbit:'Free orbit', drag:'Pan', auto:'Auto orbit', fly:'Flyby', edge:'Edge-on', pole:'Polar view'
   };
@@ -22,6 +24,9 @@
       ['elevation','Elevation',-89.9,89.9,.1], ['roll','Roll',-180,180,.1],
       ['zoom','Zoom',.4,3.6,.01], ['panX','Horizontal pan',-.48,.48,.005],
       ['panY','Vertical pan',-.48,.48,.005]
+    ],
+    hole: [
+      ['spin','Spin',-.998,.998,.002], ['distance','Observer distance',8,100,.5]
     ]
   };
   let canvas = $('space'), renderer, mode = 'orbit', speed = 1;
@@ -154,6 +159,8 @@
   $('dismiss').onclick = () => closeMenu(true);
 
   function format(key, v) {
+    if (key === 'spin') return (v<0?'−':'')+Math.abs(v).toFixed(3);
+    if (key === 'distance') return v.toFixed(1) + ' Rₛ';
     if (key === 'temperature') return Math.round(v) + ' K';
     if (key === 'zoom') return v.toFixed(2) + '×';
     if (key === 'elevation' || key === 'roll') return v.toFixed(1) + '°';
@@ -181,13 +188,20 @@
         if (page === 'camera') {
           takeCamera();
           target[key] = lens[key] = +input.value;
-        } else light[key] = +input.value;
+        } else (page === 'hole' ? near : light)[key] = +input.value;
         showRange(input, +input.value);
         request();
       };
       wrapper.append(input);
       group.append(wrapper);
-      showRange(input, (page === 'camera' ? lens : light)[key]);
+      showRange(input, {camera:lens,light,hole:near}[page][key]);
+      input.disabled = page === 'hole' && fallback();
+    }
+    if (page === 'hole' && fallback()) {
+      const note = document.createElement('p');
+      note.className = 'scale-note';
+      note.textContent = 'The compatibility renderer shows a non-spinning hole at 48 Rₛ. Spin and distance need WebGL 2.';
+      group.append(note);
     }
   }
   for (const button of all('[data-page]')) button.onclick = () => {
@@ -203,6 +217,7 @@
   for (const button of all('[data-quality]')) button.onclick = () => setQuality(button.dataset.quality);
   $('defaults').onclick = () => {
     Object.assign(light, lighting);
+    Object.assign(near, nature);
     reset();
     speed = 1;
     markChoices('speeds',speed);
@@ -255,9 +270,10 @@
   document.addEventListener('fullscreenchange',updateFull);
   document.addEventListener('webkitfullscreenchange',updateFull);
 
+  const fallback = () => !!(renderer?.portable || renderer?.cpu);
   function getScene() {
     const shutter=running ? .5*speed*3600/Field.unitSeconds*exposureTime : 0;
-    return {...light,tracking:mode==='auto' && !probing,bundles:quality==='low',quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
+    return {...light,spin:hole.spin,distance:hole.distance*2,fine:quality==='high',tracking:mode==='auto' && !probing,bundles:quality==='low',quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
       pan:[lens.panX,lens.panY],elevation:lens.elevation*rad,bearing:lens.bearing*rad,roll:lens.roll*rad};
   }
   // The drawing buffer is independent of gestures, animation and load.
@@ -444,9 +460,13 @@
   // Probe the first geometrical crossing, independent of display bloom
   // or texture opacity. A click pins the detector to a pixel in the frame.
   function updateProbe() {
-    if (!probing || !field) return;
+    if (!probing || !renderer) return;
     const x=probeX*innerWidth, y=probeY*innerHeight;
-    const ray=Field.inspect(field,getScene(),innerWidth,innerHeight,x,y);
+    const kerr=!fallback();
+    const ray=kerr ? Kerr.inspect(getScene(),innerWidth,innerHeight,x,y) :
+      Field.inspect(field,getScene(),innerWidth,innerHeight,x,y);
+    // Kerr lengths and times are in units of half a Schwarzschild radius.
+    const half=kerr ? .5 : 1;
     const hit=light.disk>0 && ray.hits[0];
     const marker=$('probe');
     marker.style.left=x+'px';
@@ -455,10 +475,11 @@
     $('probePath').textContent=hit ? ['Direct disk image','Secondary disk image','Third disk image'][hit.image] :
       equatorial ? 'Coplanar view · tilt to sample' :
       ray.criticality==='Captured' ? 'Captured by the black hole' : 'Escapes to the sky';
-    $('probeB').textContent=ray.b.toFixed(3)+' Rₛ';
-    $('probeRadius').textContent=hit ? hit.r.toFixed(3)+' Rₛ' : '—';
+    $('probeB').textContent=(ray.b*half).toFixed(3)+' Rₛ';
+    $('probeRadius').textContent=hit ? (hit.r*half).toFixed(3)+' Rₛ' : '—';
     $('probeShift').textContent=hit ? hit.g.toFixed(4)+'×' : '—';
-    $('probeTime').textContent=hit ? (hit.delay*Field.unitSeconds/3600).toFixed(2)+' h' : '—';
+    $('probeTime').textContent=hit ? (hit.delay*half*Field.unitSeconds/3600).toFixed(2)+' h' : '—';
+    $('probeModel').textContent=kerr ? 'Kerr, spin '+format('spin',hole.spin) : 'Schwarzschild';
     $('probeTemp').textContent=hit ? Math.round(hit.temperature)+' K' : '—';
   }
   function toggleProbe() {
@@ -516,7 +537,8 @@
       else if(epoch && !first) fps=samples*1000/(now-epoch);
       epoch=running?now:0;
       samples=0;
-      const driver=renderer.portable?'WebAssembly':renderer.cpu?'Canvas':'WebGL 2';
+      const rays=Math.round((renderer.rays?.() ?? 1)*100);
+      const driver=renderer.portable?'WebAssembly':renderer.cpu?'Canvas':rays<100?rays+'% rays · WebGL 2':'WebGL 2';
       const pace=running ? fps ? (fps<1?fps.toFixed(1):Math.round(fps))+' fps' : 'Playing' : 'Paused';
       $('stats').textContent=canvas.width+' × '+canvas.height+' · '+pace+' · '+driver;
     }
@@ -558,6 +580,7 @@
     }
     const dt=last?Math.max(.0001,Math.min(.35,(now-last)*.001)):1/60;
     last=now;
+    if(running && quality==='auto')renderer.pace?.(dt);
     if(running)exposureTime+=(Math.min(.05,dt)-exposureTime)*.08;
     animate(dt);
     let moving=pointers.size>0;
@@ -573,7 +596,14 @@
         moving=true;
       } else lens[key]=target[key];
     }
-    if(dirty || moving || !running)updateReadout();
+    for(const key of Object.keys(near)) {
+      const gap=near[key]-hole[key], small=key==='spin'?.0005:.01;
+      if(Math.abs(gap)>small){
+        hole[key]+=gap*ease;
+        moving=true;
+      } else hole[key]=near[key];
+    }
+    if(dirty || moving || !running && !renderer.settling)updateReadout();
     dirty=false;
     const done=()=>{
       busy=false;
@@ -581,7 +611,7 @@
       const end=performance.now();
       report(end);
       if(dirty && renderer.align && (mode==='orbit'||mode==='drag'))renderer.align(target);
-      if(running || moving || dirty){
+      if(running || moving || dirty || renderer.settling?.()){
         // Start the next CPU job immediately when the preceding one
         // spans more than a refresh interval. No queued stale gestures.
         if(renderer.portable && end-now>=16 && !capturing)tick(end);
@@ -620,45 +650,52 @@
     $('capture').disabled=false;
     renderer=null;
     replaceCanvas();
-    if(software)compatibility();
+    if(software)compatibility().catch(e=>console.error(e));
     else startPortable();
   }
   function ready(){
     gestures();
-    if(running && !touched && !renderer.portable && !renderer.cpu)setView('auto');
+    if(running && !touched && !fallback())setView('auto');
+    // The simpler gas of the fallbacks has no hot interior to look into.
+    if(fallback() && light.temperature===lighting.temperature)light.temperature=lighting.temperature=4950;
+    ranges();
     updateMotion();
   }
-  function compatibility() {
+  async function compatibility() {
+    if(!field)({field,gas}=await prepareScene(false));
     renderer=softwareRenderer(canvas,field);
     notify('Compatibility rendering · Limited detail',3500);
     ready();
   }
-  async function startPortable(maps){
+  // The table-based fallbacks share a Schwarzschild ray atlas. Build it only
+  // when one of them is needed.
+  async function startPortable(){
+    let maps;
     try {
       if(typeof Worker==='undefined'||typeof WebAssembly==='undefined'||location.protocol==='file:'){
-        compatibility();
+        await compatibility();
         return;
       }
+      if(!field)({field,gas,maps}=await prepareScene(true));
       renderer=await makePortable(canvas,maps||Kernel.prepare(field,gas));
     } catch(e){
       console.warn('Portable renderer unavailable',e);
-      compatibility();
+      await compatibility();
       return;
     }
     ready();
   }
   async function initialize() {
     const probe=document.createElement('canvas').getContext('webgl2',{powerPreference:'high-performance'});
+    const float=probe && (probe.getExtension('EXT_color_buffer_float') || probe.getExtension('EXT_color_buffer_half_float'));
     const info=probe?.getExtension('WEBGL_debug_renderer_info');
     const slow=info && /SwiftShader|llvmpipe|software|softpipe/i.test(probe.getParameter(info.UNMASKED_RENDERER_WEBGL));
-    const portable=preference==='cpu'||!probe||probe.getParameter(probe.MAX_TEXTURE_SIZE)<Field.width||
+    const portable=preference==='cpu'||!float||
       (preference!=='webgl' && slow && location.protocol!=='file:');
     probe?.getExtension('WEBGL_lose_context')?.loseContext();
-    let maps;
-    ({field,gas,maps}=await prepareScene(portable));
-    if(portable)return startPortable(maps);
+    if(portable)return startPortable();
     try {
-      const gpu=makeRenderer(canvas,field,gas);
+      const gpu=makeRenderer(canvas,request);
       if(!gpu)throw Error('No WebGL 2 context');
       if(preference!=='webgl' && canCompute && await gpu.measure(getScene())>78) {
         gpu.dispose();

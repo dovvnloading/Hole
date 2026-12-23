@@ -1,0 +1,26 @@
+name: Build sky data
+# Regenerates milkyway.webp and stars.bin. Commit the artifact to use it.
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/sky.py, .github/workflows/sky.yml]
+    branches-ignore: [main, gh-pages]
+permissions:
+  contents: read
+jobs:
+  sky:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pip install --quiet OpenEXR==3.4.4 numpy pillow || pip install --quiet OpenEXR numpy pillow
+      - run: python3 tools/sky.py && ls -l milkyway.webp stars.bin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sky
+          path: |
+            milkyway.webp
+            stars.bin
+          retention-days: 14
