@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover">
+  <meta name="theme-color" content="#050609">
+  <meta name="description" content="Orbit a black hole, explore a relativistically lensed accretion disk, and photograph your own view in real time.">
+  <title>HOLE — Black hole simulator</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="horizon.webp">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="field.js"></script>
+  <script defer src="optics.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="software.js"></script>
+  <script defer src="sound.js"></script>
+  <script defer src="main.js"></script>
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol viewBox="0 0 24 24" id="wave"><path d="M2 11v2m4-6v10m4-13v16m4-12v8m4-10v12m4-7v2"/></symbol>
+    <symbol viewBox="0 0 24 24" id="camera"><path d="M9 4h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol viewBox="0 0 24 24" id="expand"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="collapse"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="pause"><path fill="currentColor" stroke="none" d="M6 5Q6 4 7 4h2.1q1 0 1 1v14q0 1-1 1H7q-1 0-1-1ZM14 5q0-1 1-1h2.1q1 0 1 1v14q0 1-1 1H15q-1 0-1-1Z"/></symbol>
+    <symbol viewBox="0 0 24 24" id="play"><path fill="currentColor" d="M7 5q0-1.8 1.5-.9L20 11q1.5 1 0 2L8.5 19.9Q7 20.8 7 19Z"/></symbol>
+    <symbol viewBox="0 0 24 24" id="up"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="orbit"><circle cx="12" cy="12" r="3"/><g transform="rotate(-38 12 12)"><ellipse cx="12" cy="12" rx="11.5" ry="6.3"/><circle cx="17" cy="6.3" r="1.25" fill="currentColor"/></g></symbol>
+    <symbol viewBox="0 0 24 24" id="reset"><path d="M3.5 10a8.6 8.6 0 1 1 1.9 7.7M3.5 5v5h5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="tune"><path d="M3 6h8m4 0h6M3 12h3m4 0h11M3 18h11m4 0h3"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+    <symbol viewBox="0 0 24 24" id="mouse"><rect x="5.5" y="2" width="13" height="20" rx="6.5"/><path d="M12 7v4"/></symbol>
+    <symbol viewBox="0 0 24 24" id="drag"><path d="M7 13V6.5a1.5 1.5 0 1 1 3 0v5-8a1.5 1.5 0 1 1 3 0v8-6.3a1.5 1.5 0 1 1 3 0V12 8a1.5 1.5 0 1 1 3 0v7c0 5-3 7-6 7H11c-2.4 0-3.4-1.4-5-3.5l-3.3-4.8c-1.1-2 1-3.2 2.3-2L7 14Z"/></symbol>
+    <symbol viewBox="0 0 24 24" id="check"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="close"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="fly"><path d="m4 20 6-10 11-7-7 11-10 6ZM10 10l4 4M3 6h3m-1.5-1.5v3M18 19h3m-1.5-1.5v3"/></symbol>
+    <symbol viewBox="0 0 24 24" id="auto"><circle cx="12" cy="12" r="3"/><path d="M6 6.5a8.5 8.5 0 0 1 14 4M18 4l2 6-6-1m4 8.5a8.5 8.5 0 0 1-14-4M6 20l-2-6 6 1"/></symbol>
+    <symbol viewBox="0 0 24 24" id="edge"><circle cx="12" cy="12" r="7.5"/><ellipse cx="12" cy="12" rx="11" ry="1.8"/></symbol>
+    <symbol viewBox="0 0 24 24" id="pole"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/><path d="M6 12a6 6 0 0 1 6-6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="hide"><path d="m3 3 18 18M9 5.6A10 10 0 0 1 12 5c5.8 0 10 7 10 7a20 20 0 0 1-3 3.8M6 7C3.3 9 2 12 2 12s4 7 10 7a10 10 0 0 0 5-1.3M10 10a3 3 0 0 0 4 4"/></symbol>
+  </svg>
+  <main aria-label="Black hole simulator">
+    <canvas id="space" tabindex="0" aria-label="Black hole. Drag or use arrow keys to orbit. Scroll, pinch or use plus and minus to zoom. Click to toggle the controls."></canvas>
+    <div id="hud">
+      <header>
+        <h1 aria-label="Hole"><img src="mark.svg" alt="" width="50" height="43">HOLE</h1>
+        <div class="tools" role="group" aria-label="Scene tools">
+          <button class="round glass" id="audio" aria-label="Enable sound" aria-pressed="false" data-tip="Sound on · M"><svg><use href="#wave"/></svg></button>
+          <button class="round glass" id="capture" aria-label="Save photo" data-tip="Save photo · P"><svg><use href="#camera"/></svg></button>
+          <button class="round glass" id="full" aria-label="Enter fullscreen" data-tip="Fullscreen · F"><svg><use href="#expand"/></svg></button>
+        </div>
+      </header>
+      <footer>
+        <div id="readout" aria-label="Camera position">
+          <svg viewBox="0 0 58 58" aria-hidden="true" class="globe">
+            <circle cx="29" cy="29" r="24.5" opacity=".65"/>
+            <g id="grid">
+              <ellipse cx="29" cy="29" rx="10" ry="24.5" stroke-dasharray="2.5 3.2" opacity=".65"/>
+              <ellipse id="latitude" cx="29" cy="29" rx="24.5" ry="6.3" opacity=".8"/>
+              <path d="M.5 29h57M29 1v56" opacity=".45"/>
+              <circle cx="29" cy="29" r="2" fill="currentColor" stroke="none"/>
+              <circle id="spot" cx="52" cy="22" r="3.1" fill="#ffcf91" stroke="none"/>
+            </g>
+          </svg>
+          <dl><dt>Elevation</dt><dd id="elevationValue">5.0°</dd><dt>Zoom</dt><dd id="zoomValue">1.00×</dd></dl>
+        </div>
+        <div id="controls" class="glass" role="group" aria-label="Simulation controls">
+          <button class="round" id="motion" aria-label="Pause simulation" data-tip="Pause · Space"><svg><use href="#pause"/></svg></button>
+          <button id="speed" class="picker" aria-controls="speeds" aria-expanded="false" aria-label="Playback speed"><span>1×</span><svg class="chevron"><use href="#up"/></svg></button>
+          <i></i>
+          <button id="view" class="picker" aria-controls="views" aria-expanded="false"><svg><use href="#orbit"/></svg><span>Free orbit</span><svg class="chevron"><use href="#up"/></svg></button>
+          <i></i>
+          <button class="round" id="home" aria-label="Reset camera" data-tip="Reset camera · R"><svg><use href="#reset"/></svg></button>
+          <button class="round" id="settings" aria-expanded="false" aria-controls="panel" aria-label="Settings" data-tip="Settings · S"><svg><use href="#tune"/></svg></button>
+        </div>
+        <div class="guides">
+          <span><svg><use href="#drag"/></svg>Drag to orbit</span>
+          <span><svg><use href="#mouse"/></svg>Scroll to zoom</span>
+        </div>
+        <span class="touch-guide">Drag to orbit &nbsp; · &nbsp; Pinch to zoom</span>
+      </footer>
+      <section class="glass pop choices" id="speeds" hidden aria-label="Playback speed"></section>
+      <section class="glass pop choices" id="views" hidden aria-label="Camera mode"></section>
+      <section class="glass pop" id="panel" hidden aria-label="Settings">
+        <div class="panel-head"><h2>Settings</h2><button class="round" id="dismiss" aria-label="Close settings"><svg><use href="#close"/></svg></button></div>
+        <div class="tabs" role="group" aria-label="Settings category">
+          <button aria-pressed="true" data-page="light">Light</button>
+          <button aria-pressed="false" data-page="camera">Camera</button>
+        </div>
+        <div id="sliders"></div>
+        <div class="quality">
+          <span>Quality</span>
+          <div role="group" aria-label="Render quality" class="tabs">
+            <button data-quality="low" aria-pressed="false">Eco</button>
+            <button data-quality="auto" aria-pressed="true">Auto</button>
+            <button data-quality="high" aria-pressed="false">High</button>
+          </div>
+        </div>
+        <div class="panel-foot">
+          <button id="hide"><svg><use href="#hide"/></svg>Hide controls</button>
+          <button id="defaults">Reset all</button>
+        </div>
+      </section>
+    </div>
+    <output id="toast" role="status" aria-live="polite"></output>
+    <noscript>Enable JavaScript to explore the black hole.</noscript>
+  </main>
+</body>
+</html>

@@ -1,0 +1,91 @@
+/* Distances are in Schwarzschild radii. The observer stays outside the
+   emitting disk, and changing the focal length changes the field of view. */
+const Field = (() => {
+  const R = 48, critical = 1.5 * Math.sqrt(3);
+  const width = 4096, height = 768;
+  const limit = 32, range = Math.cbrt(limit - critical) + Math.cbrt(critical);
+  const angleStep = 3 * Math.PI / (height - 1);
+
+  // For each impact parameter integrate the null orbit equation in the ray's
+  // plane. Store reciprocal radius by swept angle, and the direction of escape.
+  // Cubic spacing concentrates samples around the unstable photon orbit.
+  function trace() {
+    const data = new Float32Array(width * height);
+    const escape = new Float32Array(width);
+    const a = u => 1.5 * u * u - u;
+    for (let i = 0; i < width; ++i) {
+      const b = Math.max(1e-6, critical + (range * i / (width - 1) - Math.cbrt(critical)) ** 3);
+      let u = 1 / R, v = Math.sqrt(1 / (b * b) - u * u * (1 - u));
+      const h = angleStep;
+      for (let j = 0; j < height; ++j) {
+        data[j * width + i] = u;
+        // Fourth-order Runge-Kutta integration of u'' = 3/2 u² - u
+        const k1 = a(u), v2 = v + h * k1 * .5;
+        const k2 = a(u + h * v * .5), v3 = v + h * k2 * .5;
+        const k3 = a(u + h * v2 * .5), v4 = v + h * k3;
+        const k4 = a(u + h * v3);
+        const next = u + h / 6 * (v + 2 * (v2 + v3) + v4);
+        v += h / 6 * (k1 + 2 * k2 + 2 * k3 + k4);
+        if (next < 0) {
+          escape[i] = h * (j + u / (u - next));
+          // Extrapolate across the last texel to avoid an artificial rim.
+          if (j + 1 < height) data[(j + 1) * width + i] = next;
+          break;
+        }
+        if (next > 1) {
+          for (let k = j + 1; k < height; k++) data[k * width + i] = 1;
+          break;
+        }
+        u = next;
+      }
+    }
+    return {data, escape};
+  }
+
+  function random(seed) {
+    return () => {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      return (seed >>> 0) / 4294967296;
+    };
+  }
+
+  function noise() {
+    const r = random(271828);
+    const tex = new Uint8Array(512 * 512 * 4);
+    for (let i = 0; i < tex.length; i++) tex[i] = r() * 256;
+    return tex;
+  }
+
+  // A tileable field of point spread functions. Tiny, dim stars greatly
+  // outnumber large ones. Mipmapping integrates light through the lens.
+  function stars() {
+    const n = 2048, rand = random(202612);
+    const rgb = new Uint8Array(n * n * 4);
+    for (let i = 0; i < 46000; i++) {
+      const x = rand() * n, y = rand() * n, p = rand();
+      const e = Math.pow(p, 16);
+      const temp = rand() * 2 - 1;
+      const flux = .05 + .27 * rand() + .32 * p ** 3 + e * 1.1 + p ** 200 * 3;
+      const red = 1 - .34 * Math.max(-temp, 0);
+      const green = 1 - .15 * Math.abs(temp);
+      const blue = 1 - .47 * Math.max(temp, 0);
+      const rad = .48 + .18 * rand() + .24 * e + .45 * p ** 140;
+      const size = Math.ceil(rad * (p > .985 ? 11 : 3));
+      for (let j = -size; j <= size; j++) {
+        for (let k = -size; k <= size; k++) {
+          const dx = (x | 0) + k - x, dy = (y | 0) + j - y;
+          const d = (dx * dx + dy * dy) / (rad * rad);
+          const light = 255 * flux * (Math.exp(-.5 * d) + .1 * e / (1 + d * .35));
+          const o = ((((y + j + n) & (n - 1)) * n) + ((x + k + n) & (n - 1))) * 4;
+          rgb[o] = Math.min(255, rgb[o] + light * red);
+          rgb[o+1] = Math.min(255, rgb[o+1] + light * green);
+          rgb[o+2] = Math.min(255, rgb[o+2] + light * blue);
+          rgb[o+3] = Math.min(255, rgb[o+3] + 55 * e * light / 255);
+        }
+      }
+    }
+    return rgb;
+  }
+
+  return {R, critical, width, height, range, trace, stars, noise, random};
+})();
