@@ -4,7 +4,7 @@
 
 Drag down to raise the camera over the disk. Then move just below its plane and watch the image of the far side switch from above the shadow to below it. Press **I** and sample the two sides of the disk to see how strongly their observed frequencies differ. Open **Settings → Hole** and change the spin to watch the inner edge of the disk follow the last stable orbit.
 
-[![A rendered frame of the accretion disk and its higher-order images](./horizon.webp)](https://dovvnloading.github.io/Hole/)
+[![Gas orbiting the black hole while the camera rises over the disk. The far side of the disk appears bent above and below the shadow](./hole.gif)](https://dovvnloading.github.io/Hole/)
 
 ## Explore
 
