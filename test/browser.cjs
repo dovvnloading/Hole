@@ -33,7 +33,7 @@ function instrument() {
   surface.putImageData = function(...args) {
     const result = put.apply(this,args);
     if (this.canvas.isConnected) record(this.canvas,'Canvas2D');
-    return {...result,perSecond};
+    return result;
   };
   if (!window.WebGL2RenderingContext) return;
   const gl2 = WebGL2RenderingContext.prototype;
