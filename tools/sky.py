@@ -42,18 +42,23 @@ def query(sql):
     return list(csv.DictReader(io.StringIO(fetch(TAP, body).decode())))
 
 
-jobs = [
-    'SELECT ra,de AS dec,vmag AS v,b_v AS bv FROM public.hipparcos WHERE ra IS NOT NULL AND vmag IS NOT NULL',
+# The archive returns at most 50,000 rows per query, so slice by right ascension.
+LIMIT, SLICES = 50000, 12
+sources = [
+    ('SELECT ra,de AS dec,vmag AS v,b_v AS bv FROM public.hipparcos WHERE vmag IS NOT NULL', 'ra'),
     # Tycho-2 stars absent from Hipparcos, with the standard Johnson transform
-    'SELECT ra_deg AS ra,de_deg AS dec,vt_mag-0.09*(bt_mag-vt_mag) AS v,0.85*(bt_mag-vt_mag) AS bv '
-    'FROM public.tycho2 WHERE vt_mag<9.6 AND hip IS NULL AND ra_deg IS NOT NULL AND bt_mag IS NOT NULL',
+    ('SELECT ra_deg AS ra,de_deg AS dec,vt_mag-0.09*(bt_mag-vt_mag) AS v,0.85*(bt_mag-vt_mag) AS bv '
+     'FROM public.tycho2 WHERE vt_mag<9.6 AND hip IS NULL AND bt_mag IS NOT NULL', 'ra_deg'),
 ]
-with ThreadPoolExecutor(4) as pool:
-    tables = [pool.submit(query, q) for q in jobs]
+jobs = [f'{sql} AND {col}>={i*360/SLICES} AND {col}<{(i+1)*360/SLICES}' for sql, col in sources for i in range(SLICES)]
+with ThreadPoolExecutor(8) as pool:
     maps = [pool.submit(exr, n) for n in ('milkyway_2020_4k_gal.exr', 'hiptyc_2020_4k_gal.exr')]
-    rows = [r for t in tables for r in t.result()]
+    tables = [pool.submit(query, q) for q in jobs]
+    slices = [t.result() for t in tables]
     milky, points = (m.result() for m in maps)
-print('catalogue rows', [len(t.result()) for t in tables], 'maps', milky.shape, points.shape)
+assert all(0 < len(t) < LIMIT for t in slices), 'The archive truncated a slice'
+rows = [r for t in slices for r in t]
+print('catalogue rows', [len(t) for t in slices], 'maps', milky.shape, points.shape)
 assert len(rows) > 180000, 'The archive truncated the catalogue'
 
 ra = np.radians([float(r['ra']) for r in rows])
