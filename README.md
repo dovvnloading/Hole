@@ -42,7 +42,7 @@ The simulation shows a black hole of 100 million solar masses in Kerr spacetime.
 - [Turbulence](./optics.js) moves with the gas. Overlapping generations of eddies follow the orbital motion at each radius, which winds them into trailing filaments. Every sample is evaluated at the time its light was emitted. The eddies are procedural noise, not a magnetohydrodynamic simulation.
 - [The sky](./tools/sky.py) is measured. The Milky Way comes from Gaia, and 238,881 stars with their positions, magnitudes and colors come from Hipparcos and Tycho-2, calibrated to one brightness scale. Fainter stars are statistical. Lensed stars brighten and stretch according to the footprint of the pixel. The sky is exposed much longer than the disk, which would hide it in a real photograph.
 - [Colors](./kerr.js) are integrated from Planck spectra with the CIE 1931 observer. The peak temperature of the disk is a control. The real disk around a hole of this mass would peak in the ultraviolet and look blue-white.
-- [The camera](./renderer.js) accumulates jittered samples along the motion of the gas, scatters a small part of the light across the lens and develops the result with the ACES film transform and a mild local exposure.
+- [The camera](./renderer.js) accumulates jittered samples along the motion of the gas, scatters a small part of the light across the lens and develops the result on a warm film response.
 - [The inspector](./main.js) reports the first midplane crossing from the double-precision solver. Its measurements exclude texture, transparency, thickness and post-processing.
 
 Radiation that the disk bends back onto itself, magnetic fields, scattering in the gas and polarisation are outside this model.

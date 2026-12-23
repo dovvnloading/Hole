@@ -537,30 +537,25 @@ const Optics = (() => {
   }`;
 
   const finish = header + `
-  uniform sampler2D source, glow, broad;
+  uniform sampler2D source, glow;
   uniform float bloom, exposure;
   out vec4 color;
-  // ACES reference and output transforms, fit by Stephen Hill. Bright
-  // saturated light passes through yellow to white, as it does on film.
-  vec3 film(vec3 v) {
-    const mat3 into=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777);
-    const mat3 back=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
-    v=into*v;
-    v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
-    v=clamp(back*v,0.,1.);
-    return mix(12.92*v,1.055*pow(v,vec3(1./2.4))-.055,step(.0031308,v));
+  vec3 film(vec3 x) {
+    // A shared luminance shoulder preserves hue into warm highlights, and
+    // the toe keeps the shadows black.
+    x*=.84+1.64/(1.+6.*luma(x));
+    x*=vec3(1.08,.94,.89);
+    vec3 y=x*(2.32*x+.023)/(x*(2.29*x+.67)+.15);
+    return pow(clamp(y,vec3(0.),vec3(1.)),vec3(.454545));
   }
   void main() {
-    vec3 c=mix(textureLod(source,uv,0.).rgb,textureLod(glow,uv,0.).rgb,clamp(.075*bloom,0.,.5));
-    c*=1.5*exposure*(1.-.42*dot(uv-.5,uv-.5));
-    // Mild local exposure, like dodging a print. The beamed side is over a
-    // hundred times brighter than the receding rim.
-    float around=luma(textureLod(broad,uv,0.).rgb)*1.5*exposure;
-    c*=clamp(pow((around+.03)/.40,-.32),.45,2.);
-    c=max(vec3(0.),mix(vec3(luma(c)),c,1.18));
-    vec3 v=film(c);
+    vec3 c=textureLod(source,uv,0.).rgb, g=textureLod(glow,uv,0.).rgb;
+    float k=clamp(.085*bloom,0.,.5);
+    c=c*(1.-k)+g*k*vec3(1.45,1.,.66);
+    c*=exposure*(1.-.6*dot(uv-.5,uv-.5));
     float d=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
-    color=vec4(v+d/255.,1.);
+    vec3 v=film(c);
+    color=vec4(v+d*(1.+v.g)/255.,1.);
   }`;
   return {vertex,volume,probe,scene,resolve,down,up,finish};
 })();
