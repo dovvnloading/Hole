@@ -1,0 +1,54 @@
+name: Browser measurements
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/browser.yml
+      - test/browser.cjs
+      - '*.html'
+      - '*.js'
+      - '*.css'
+      - '*.wasm'
+permissions:
+  contents: read
+jobs:
+  chrome:
+    name: Chrome on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Identify display hardware
+        shell: bash
+        run: |
+          mkdir -p results
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            system_profiler SPDisplaysDataType | tee results/display.txt
+            swift -e 'import Metal; print("Metal devices", MTLCopyAllDevices().map { $0.name })' | tee -a results/display.txt
+          else
+            lspci | grep -Ei 'display|vga|3d controller' | tee results/display.txt || true
+          fi
+      - name: Install the browser test client
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+      - name: Exercise the checked-out app in Chrome
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node test/browser.cjs
+          else
+            node test/browser.cjs
+          fi
+      - name: Keep frames, adapter identity and timing data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome-${{ matrix.os }}
+          path: results/
+          retention-days: 14
