@@ -180,5 +180,32 @@ function makeRenderer(canvas, field, flow) {
     const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
     if(fence)queue.push(fence);
   }
-  return {draw,pending,software,max:Math.min(6144,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),gl.getParameter(gl.MAX_TEXTURE_SIZE))};
+  async function measure(scene) {
+    // Do not depend on the unmasked renderer string. Some browsers
+    // conceal software adapters. Warm up shader compilation first.
+    function wait(){
+      return new Promise(resolve=>{
+        gl.flush();
+        function poll(){
+          pending();
+          if(!queue.length||gl.isContextLost())resolve();
+          else requestAnimationFrame(poll);
+        }
+        requestAnimationFrame(poll);
+      });
+    }
+    draw(384,256,scene);
+    await wait();
+    let best=Infinity;
+    for(let i=0;i<2;i++){
+      const start=performance.now();
+      draw(384,256,{...scene,t:scene.t+.061*(i+1)});
+      await wait();
+      best=Math.min(best,performance.now()-start);
+      if(best<75 || best>350)break;
+    }
+    return best;
+  }
+  function dispose(){gl.getExtension('WEBGL_lose_context')?.loseContext();}
+  return {draw,pending,software,measure,dispose,max:Math.min(6144,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),gl.getParameter(gl.MAX_TEXTURE_SIZE))};
 }

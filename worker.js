@@ -1,6 +1,6 @@
 'use strict';
 
-importScripts('field.js?v=4', 'flow.js?v=4', 'kernel.js?v=4');
+importScripts('field.js?v=5', 'flow.js?v=5', 'kernel.js?v=5');
 
 let raster;
 self.onmessage = ({data}) => {

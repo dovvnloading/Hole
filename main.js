@@ -29,7 +29,9 @@
   let field, probing = false, probeX = .5, probeY = .20;
   let opened, timer, raf = 0, last = 0, dirty = true, capturing = false;
   let gas, busy = false, touched = false, fps = 0, samples = 0, epoch = 0;
-  let exposureTime = 1/60;
+  const preference=new URLSearchParams(location.search).get('renderer');
+  const canCompute=typeof Worker!=='undefined' && typeof WebAssembly!=='undefined' && location.protocol!=='file:';
+  let exposureTime = 1/60,stalls=0;
   let viewStart = {...origin};
   const pointers = new Map();
 
@@ -255,7 +257,7 @@
 
   function getScene() {
     const shutter=running ? .5*speed*3600/Field.unitSeconds*exposureTime : 0;
-    return {...light,quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
+    return {...light,bundles:quality==='low',quality:quality==='low'?0:1,shutter,t:time,zoom:lens.zoom,
       pan:[lens.panX,lens.panY],elevation:lens.elevation*rad,bearing:lens.bearing*rad,roll:lens.roll*rad};
   }
   // The drawing buffer is independent of gestures, animation and load.
@@ -297,9 +299,9 @@
       request();
     };
     try {
-      if (renderer.photo) renderer.photo(w,h,{...getScene(),quality:1,shutter:0},save);
+      if (renderer.photo) renderer.photo(w,h,{...getScene(),bundles:false,quality:1,shutter:0},save);
       else {
-        renderer.draw(w,h,{...getScene(),quality:1,shutter:0});
+        renderer.draw(w,h,{...getScene(),bundles:false,quality:1,shutter:0});
         canvas.toBlob(save, 'image/png');
       }
     } catch {
@@ -495,6 +497,7 @@
 
   function request() {
     dirty=true;
+    if(renderer?.align && (mode==='orbit'||mode==='drag'))renderer.align(target);
     schedule();
   }
   function schedule() {
@@ -504,6 +507,7 @@
     const first=!canvas.classList.contains('ready');
     if(first) {
       canvas.classList.add('ready');
+      canvas.parentElement.style.backgroundImage='none';
       $('loading').hidden=true;
     }
     ++samples;
@@ -513,7 +517,7 @@
       epoch=running?now:0;
       samples=0;
       const driver=renderer.portable?'WebAssembly':renderer.cpu?'Canvas':'WebGL 2';
-      const pace=running ? fps ? Math.round(fps)+' fps' : 'Playing' : 'Paused';
+      const pace=running ? fps ? (fps<1?fps.toFixed(1):Math.round(fps))+' fps' : 'Playing' : 'Paused';
       $('stats').textContent=canvas.width+' × '+canvas.height+' · '+pace+' · '+driver;
     }
   }
@@ -539,13 +543,30 @@
     raf=0;
     if(!renderer || busy || capturing || document.hidden)return;
     if(renderer.pending?.()){schedule();return;}
+    if(renderer.pending && canCompute && preference!=='webgl' && running && quality==='auto') {
+      stalls=last && now-last>200 ? stalls+1 : 0;
+      if(stalls>=3){
+        const gpu=renderer;
+        renderer=null;
+        if(mode==='auto')setView('orbit');
+        replaceCanvas();
+        gpu.dispose();
+        last=epoch=samples=stalls=0;
+        startPortable();
+        return;
+      }
+    }
     const dt=last?Math.max(.0001,Math.min(.35,(now-last)*.001)):1/60;
     last=now;
     if(running)exposureTime+=(Math.min(.05,dt)-exposureTime)*.08;
     animate(dt);
     let moving=pointers.size>0;
-    const ease=reduced?1:1-Math.exp(-dt*(moving?31:10));
+    const ease=reduced||moving&&renderer.portable?1:1-Math.exp(-dt*(moving?31:10));
     for(const key of Object.keys(lens)) {
+      if(renderer.portable && (mode==='orbit'||mode==='drag') && ['zoom','panX','panY','roll'].includes(key)){
+        lens[key]=target[key];
+        continue;
+      }
       const gap=target[key]-lens[key];
       if(Math.abs(gap)>.0001){
         lens[key]+=gap*ease;
@@ -559,6 +580,7 @@
       if(!renderer || document.hidden)return;
       const end=performance.now();
       report(end);
+      if(dirty && renderer.align && (mode==='orbit'||mode==='drag'))renderer.align(target);
       if(running || moving || dirty){
         // Start the next CPU job immediately when the preceding one
         // spans more than a refresh interval. No queued stale gestures.
@@ -591,7 +613,7 @@
   function fail(error){
     console.warn('Rendering fallback',error);
     const software=renderer?.portable||renderer?.cpu;
-    renderer?.dispose?.();
+    if(software)renderer?.dispose?.();
     cancelAnimationFrame(raf);
     raf=last=epoch=samples=0;
     busy=capturing=false;
@@ -626,7 +648,6 @@
     ready();
   }
   async function initialize() {
-    const preference=new URLSearchParams(location.search).get('renderer');
     const probe=document.createElement('canvas').getContext('webgl2',{powerPreference:'high-performance'});
     const info=probe?.getExtension('WEBGL_debug_renderer_info');
     const slow=info && /SwiftShader|llvmpipe|software|softpipe/i.test(probe.getParameter(info.UNMASKED_RENDERER_WEBGL));
@@ -637,12 +658,18 @@
     ({field,gas,maps}=await prepareScene(portable));
     if(portable)return startPortable(maps);
     try {
-      renderer=makeRenderer(canvas,field,gas);
-      if(!renderer)throw Error('No WebGL 2 context');
+      const gpu=makeRenderer(canvas,field,gas);
+      if(!gpu)throw Error('No WebGL 2 context');
+      if(preference!=='webgl' && canCompute && await gpu.measure(getScene())>78) {
+        gpu.dispose();
+        replaceCanvas();
+        return startPortable();
+      }
+      renderer=gpu;
     } catch(e) {fail(e);return;}
     canvas.addEventListener('webglcontextlost',e=>{
       e.preventDefault();
-      fail(Error('WebGL context lost'));
+      if(e.target===canvas)fail(Error('WebGL context lost'));
     },{once:true});
     ready();
   }

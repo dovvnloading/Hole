@@ -176,14 +176,25 @@ static inline Limits interval(float phi){
   return (Limits){mix(a.lo,b.lo,f),mix(a.m1,b.m1,f),mix(a.m2,b.m2,f),mix(a.hi,b.hi,f)};
 }
 int project(int W,int H,int start,int step,float scale,float px,float py,
-            float si,float co,float sr,float cr,float bearing,float temp,float disk,float starlight) {
+            float si,float co,float sr,float cr,float bearing,float temp,float disk,float starlight,int adaptive) {
   count=0;
   float cb=spin(PI*.5f+bearing),sb=spin(bearing);
   int ii=0;
   for(int row=start;row<H;row+=step){
     float dy=(py-row-.5f)*scale;
+    float rmin=sq(MAX(0,2.44f-6*scale)),rmax=sq(2.75f+6*scale);
+    int dense=!adaptive||row==0||row==H-1;
     for(int col=0;col<W;col++,ii++){
       float dx=(col+.5f-px)*scale;
+      // Keep a native sampling grid throughout the critical annulus.
+      // Eco uses a quincunx outside that region.
+      float q=dx*dx+dy*dy;
+      int fine=dense || (q>rmin && q<rmax) || col==0 || col==W-1;
+      if(!fine && ((col^row)&1)){
+        back[ii]=(Pixel){0,0,0,0};
+        continue;
+      }
+      float pixel=fine?scale:scale*1.26f;
       float x=dx*cr+dy*sr,y=dy*cr-dx*sr;
       float p=SQ(x*x+y*y+1.e-12f),ex=x/p,ey=y/p;
       float b=p/SQ((47.f/48.f)*(1+sq(p/R)));
@@ -198,7 +209,7 @@ int project(int W,int H,int start,int step,float scale,float px,float py,
         float g2=si*si+co*co*ey*ey;
         float grazing=SQ(g2),j=-co*ex*b;
         float az=angle(ex*FABS(si),-ey*flip)+bearing;
-        float da=FABS(si)*scale/(p*g2+1.e-9f);
+        float da=FABS(si)*pixel/(p*g2+1.e-9f);
         float cop=1-smooth((FABS(si)-.004f)/.027f);
         if(cop>0 && FABS(y)<1.2f){
           float ph=.205f*MIN(1.f,b*.2f);
@@ -237,7 +248,7 @@ int project(int W,int H,int start,int step,float scale,float px,float py,
           if(h.u<1/19.f||h.u>1/3.f)continue;
           float ds=cubeRoot(FABS(b-BC));
           float deriv=275.455f/MAX(1.e-7f,ds*ds)*(b<BC?1136.f/MAX(t,.0001f):1);
-          float dr=scale*(FABS(slopeAt(i,phi))*deriv*b/(p*h.u*(1+sq(p/R)))+FABS(co*ex*si)/(g2*p+.0001f)*
+          float dr=pixel*(FABS(slopeAt(i,phi))*deriv*b/(p*h.u*(1+sq(p/R)))+FABS(co*ex*si)/(g2*p+.0001f)*
             SQ(MAX(0.f,1/(b*b)-h.u*h.u*(1-h.u)))/h.u);
           tr=add(ii,h,j,az,grazing,turn,closest,phi,tr,temp,disk,
                  MAX(MAX(dr*.95f,da),.003f),l>0?smooth((span/scale-3)/3):1);
@@ -297,7 +308,9 @@ void luminance(float* dst,int w,int rows){
   for(int row=0;row<rows;row++){
     Color *c=buffer+row*w;
     for(int i=0;i<w-3;i+=4){
-      *dst++=.25f*(c[i].r+c[i+1].r+c[i+2].r+c[i+3].r);
+      Pixel *p=back+row*w+i;
+      int n=(p[0].a+p[1].a+p[2].a+p[3].a)/255;
+      *dst++=(c[i].r+c[i+1].r+c[i+2].r+c[i+3].r)/n;
     }
   }
 }
@@ -310,7 +323,7 @@ void diffuse(float* light,int w,int h,float* scratch,float bloom){
   W[0]=ww;H[0]=hh;pyr[0]=scratch;
   for(int j=0;j<hh;j++){
     float *a=light+4*j*ww;
-    for(int i=0;i<ww;i++) scratch[j*ww+i]=(a[i]+a[i+ww]+a[i+2*ww]+a[i+3*ww])*.25f;
+    for(int i=0;i<ww;i++)scratch[j*ww+i]=.25f*(a[i]+a[i+ww]+a[i+2*ww]+a[i+3*ww]);
   }
   for(;n<6&&ww>=5&&hh>=5;n++){
     float *a=pyr[n-1],*b=pyr[n]=a+ww*hh;
@@ -349,7 +362,9 @@ void resolve(int w,int h,int first,int step,float* scratch) {
     float* row=scratch+offset*stride;
     float line=1-.76f*sq(j/(float)h-.5f);
     for(int i=0;i<w;i++,id++){
-      Pixel p=back[id]; Color a=buffer[id];
+      Pixel p=back[id];
+      if(!p.a){out[id]=p;continue;}
+      Color a=buffer[id];
       float x=MIN(stride-1.001f,MAX(0.f,.25f*i-.375f));
       int k=(int)x;
       float v=mix(mix(row[k],row[k+1],x-k),mix(row[k+stride],row[k+stride+1],x-k),y-offset);
@@ -357,7 +372,7 @@ void resolve(int w,int h,int first,int step,float* scratch) {
       if(a.r<.00008f && l<.00022f) {out[id]=p; continue;}
       float r=a.r+1.47f*l,g=a.g+.84f*l,b=a.b+.45f*l;
       float f=(.84f+1.64f/(1+6*(.2126f*r+.7152f*g+.0722f*b)))*(line-.76f*sq(i/(float)w-.5f));
-      U seed=(U)id*0x4f1bbcdcu+(U)j*0x74685115u;
+      U seed=(U)(i+j*w)*0x4f1bbcdcu+(U)j*0x74685115u;
       float noise=(float)((seed^(seed>>11))&255)*(1.f/255);
       out[id]=(Pixel){channel(r*f*1.08f,p.r,noise),channel(g*f*.94f,p.g,noise),channel(b*f*.89f,p.b,noise),255};
     }
@@ -370,7 +385,21 @@ void resolve(int w,int h,int first,int step,float* scratch) {
 static inline U mean4(U a,U b){
   return (a&b)+(((a^b)>>1)&0x7f7f7f7fu);
 }
-void filterFrame(U *p,int w,int h){
+void filterFrame(U *p,int w,int h,int adaptive){
+  if(adaptive){
+    // Half-density quincunx outside the critical annulus. Each missing
+    // value has four complete immediate neighbors. Apply the same
+    // detector response after filling the missing positions.
+    for(int j=1;j<h-1;j++){
+      U *row=p+j*w;
+      for(int i=1;i<w-1;i++){
+        if(row[i])continue;
+        U horiz=mean4(row[i-1],row[i+1]);
+        U vert=mean4(row[i-w],row[i+w]);
+        row[i]=~mean4(~horiz,~vert);
+      }
+    }
+  }
   U *above=p+w*h;
   for(int i=0;i<w;i++)above[i]=p[i];
   for(int j=0;j<h;j++,p+=w){

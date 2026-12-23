@@ -38,7 +38,7 @@ function camera(n) {
     const lines=pool.map(worker=>worker.shade(w,h,frame).buf);
     const light=composite(w,h,frame,lines);
     const pixels=pool.map(worker=>worker.finish(w,h,light));
-    return output(w,h,pixels).slice();
+    return output(w,h,pixels,frame.bundles).slice();
   };
 }
 function distance(a,b){
@@ -63,11 +63,21 @@ test('native raster stays continuous in time and matches after seeking back',t=>
 
 test('worker partitioning preserves the image on odd rasters and after resize',()=>{
   const a=camera(1),b=camera(4);
-  for(const state of [scene,{...scene,elevation:0},{...scene,elevation:1.566},{...scene,disk:0}]){
+  for(const state of [scene,{...scene,bundles:true},{...scene,elevation:0},{...scene,elevation:1.566},{...scene,disk:0}]){
     const x=a(state,203,139), y=b(state,203,139);
-    assert.ok(distance(x,y)<.5);
+    assert.deepEqual(x,y);
     assert.equal(y.length,203*139*4);
     b(scene,187,91);
+  }
+});
+test('Eco reconstructs opaque pixels and protects the critical annulus',()=>{
+  const render=camera(2);
+  const w=301,h=203,x=render(scene,w,h), y=render({...scene,bundles:true},w,h);
+  assert.ok(y.every((c,i)=>i%4!==3||c===255));
+  assert.ok(distance(x,y)>0 && distance(x,y)<8);
+  for(let i=0;i<w*h;i++){
+    const d=Math.hypot(i%w+.5-.5*w,Math.floor(i/w)+.5-.5*h);
+    if(Math.abs(d-.186*h)<1.5)assert.ok(Math.abs(x[i*4]-y[i*4])<6);
   }
 });
 test('frame dimensions stay independent of running state and pointer activity',()=>{

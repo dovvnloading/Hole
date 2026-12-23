@@ -39,7 +39,7 @@ const Kernel = (() => {
     mod.init(T,G,S);
     let cache='',n=0,hits=0;
     function shade(w,h,s,buf) {
-      const key=[w,h,s.zoom,s.elevation,s.roll,s.bearing,...s.pan,s.temperature,s.disk,s.starlight].join('/');
+      const key=[w,h,s.zoom,s.elevation,s.roll,s.bearing,...s.pan,s.temperature,s.disk,s.starlight,s.bundles].join('/');
       const size=w*Math.ceil((h-first)/step);
       if(size!==n) {
         n=size;
@@ -52,7 +52,7 @@ const Kernel = (() => {
         const scale=2.59807621135/(.186*Math.min(h,w*.82)*s.zoom);
         hits=mod.project(w,h,first,step,scale,w*(.5+s.pan[0]),h*(.5-s.pan[1]),
           Math.sin(s.elevation),Math.cos(s.elevation),Math.sin(s.roll),Math.cos(s.roll),
-          s.bearing,s.temperature,s.disk,s.starlight);
+          s.bearing,s.temperature,s.disk,s.starlight,s.bundles?1:0);
       }
       mod.expose(size,s.t,s.exposure);
       mod.luminance(dst,w,size/w);
@@ -92,11 +92,11 @@ const Kernel = (() => {
   }
   function output(code) {
     const mod=new WebAssembly.Instance(code).exports, dst=mod.base();
-    return (w,h,rows) => {
+    return (w,h,rows,bundles) => {
       const mem=grow(mod,dst+4*w*(h+1));
       const frame=new Uint8ClampedArray(mem,dst,4*w*h);
       copy(frame,rows,4*w,h);
-      mod.filterFrame(dst,w,h);
+      mod.filterFrame(dst,w,h,bundles?1:0);
       return frame;
     };
   }
