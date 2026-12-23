@@ -1,0 +1,1339 @@
+import Schwarzschild
+import Mathlib.Analysis.ODE.Gronwall
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.Inverse
+import Mathlib.Tactic.LinearCombination
+
+/-!
+# Kerr optics in units with GM = c = 1
+
+The starting point is the Kerr metric in Boyer–Lindquist coordinates. Rays
+have unit energy, axial angular momentum `l` and Carter constant `e`. Their
+parameter is Mino time, so a coordinate velocity here is Σ dx/dλ.
+
+`kerr.js` and `optics.js` integrate `u'' = pull u` for `u = 1/r` and
+`n'' = swing n` for a unit vector `n`. The theorems derive both equations and
+the quantities built from them. They concern real numbers. Rounding, step
+size and the turbulent gas are outside their scope.
+-/
+
+namespace Hole.Kerr
+noncomputable section
+
+local macro "crunch" : tactic => `(tactic| first
+  | ring1
+  | (norm_num; done)
+  | (norm_num <;> ring1)
+  | (field_simp; done)
+  | (field_simp <;> ring1)
+  | (norm_num <;> field_simp <;> ring1))
+
+/-! ## The metric and its conserved quantities -/
+
+def delta (a r : ℝ) : ℝ := r^2 - 2*r + a^2
+
+/-- Σ = r² + a² cos² θ, written with `s = sin θ`. -/
+def sigma (a r s : ℝ) : ℝ := r^2 + a^2*(1-s^2)
+
+def gtt (a r s : ℝ) : ℝ := -(1 - 2*r/sigma a r s)
+def gtp (a r s : ℝ) : ℝ := -(2*a*r*s^2/sigma a r s)
+def gpp (a r s : ℝ) : ℝ := (r^2 + a^2 + 2*a^2*r*s^2/sigma a r s)*s^2
+
+theorem metric_det {a r s : ℝ} (hS : sigma a r s ≠ 0) :
+    gtt a r s * gpp a r s - gtp a r s^2 = -(delta a r * s^2) := by
+  have hq : (r^2 + a^2*(1-s^2)) * (r^2 + a^2*(1-s^2))⁻¹ = 1 := mul_inv_cancel₀ hS
+  unfold gtt gpp gtp delta sigma
+  linear_combination (2*r*s^2)*hq
+
+/-- Conservation of energy and axial angular momentum fixes the rates of
+coordinate time `T` and azimuth `F`. -/
+theorem conserved_rates {a r s l T F : ℝ} (hs : s ≠ 0) (hD : delta a r ≠ 0)
+    (hS : sigma a r s ≠ 0)
+    (he : -(gtt a r s*T + gtp a r s*F) = sigma a r s)
+    (hl : gtp a r s*T + gpp a r s*F = sigma a r s*l) :
+    T = (r^2+a^2)*(r^2+a^2-a*l)/delta a r + a*(l-a*s^2) ∧
+    F = l/s^2 - a + a*(r^2+a^2-a*l)/delta a r := by
+  have hq : (r^2 + a^2*(1-s^2)) * (r^2 + a^2*(1-s^2))⁻¹ = 1 := mul_inv_cancel₀ hS
+  have d := metric_det hS
+  have h1 : sigma a r s * gpp a r s = ((r^2+a^2)*sigma a r s + 2*a^2*r*s^2)*s^2 := by
+    unfold gpp sigma
+    linear_combination (2*a^2*r*s^4)*hq
+  have h2 : sigma a r s * gtp a r s = -(2*a*r*s^2) := by
+    unfold gtp sigma
+    linear_combination (-(2*a*r*s^2))*hq
+  have h3 : sigma a r s * gtt a r s = 2*r - sigma a r s := by
+    unfold gtt sigma
+    linear_combination (2*r)*hq
+  have hs2 : s^2 ≠ 0 := pow_ne_zero 2 hs
+  have hT : s^2*(T*delta a r) =
+      s^2*((r^2+a^2)*(r^2+a^2-a*l) + a*(l-a*s^2)*delta a r) := by
+    simp only [delta, sigma] at d he hl h1 h2 ⊢
+    linear_combination T*d + gpp a r s*he + gtp a r s*hl + h1 + l*h2
+  have hF : F*(s^2*delta a r) =
+      l*delta a r - a*s^2*delta a r + a*s^2*(r^2+a^2-a*l) := by
+    simp only [delta, sigma] at d he hl h2 h3 ⊢
+    linear_combination F*d - gtp a r s*he - gtt a r s*hl - h2 - l*h3
+  constructor
+  · have h := mul_left_cancel₀ hs2 hT
+    rw [div_add' _ _ _ hD, eq_div_iff hD]
+    linear_combination h
+  · rw [eq_div_of_mul_eq (mul_ne_zero hs2 hD) hF]
+    crunch
+
+/-- The null condition separates into a radial and a polar part. -/
+theorem null_separates {a r s l T F r' t' : ℝ} (hs : s ≠ 0) (hD : delta a r ≠ 0)
+    (hS : sigma a r s ≠ 0)
+    (he : -(gtt a r s*T + gtp a r s*F) = sigma a r s)
+    (hl : gtp a r s*T + gpp a r s*F = sigma a r s*l) :
+    gtt a r s*T^2 + 2*gtp a r s*T*F + gpp a r s*F^2
+      + sigma a r s/delta a r*r'^2 + sigma a r s*t'^2 = 0 ↔
+    r'^2 + delta a r*(t'^2 + (l/s-a*s)^2) = (r^2+a^2-a*l)^2 := by
+  obtain ⟨hT, hF⟩ := conserved_rates hs hD hS he hl
+  have h0 : l*F - T = (l/s-a*s)^2 - (r^2+a^2-a*l)^2/delta a r := by
+    rw [hT, hF]
+    crunch
+  have h1 : sigma a r s/delta a r *
+      (r'^2 + delta a r*(t'^2 + (l/s-a*s)^2) - (r^2+a^2-a*l)^2) =
+      sigma a r s/delta a r*r'^2 + sigma a r s*t'^2
+        + sigma a r s*((l/s-a*s)^2 - (r^2+a^2-a*l)^2/delta a r) := by
+    generalize l/s-a*s = k
+    crunch
+  have key : gtt a r s*T^2 + 2*gtp a r s*T*F + gpp a r s*F^2
+      + sigma a r s/delta a r*r'^2 + sigma a r s*t'^2 = sigma a r s/delta a r *
+      (r'^2 + delta a r*(t'^2 + (l/s-a*s)^2) - (r^2+a^2-a*l)^2) := by
+    rw [h1, ← h0]
+    linear_combination (-T)*he + F*hl
+  rw [key, mul_eq_zero, or_iff_right (div_ne_zero hS hD), sub_eq_zero]
+
+/-- The polar constant is `e + (l-a)²` with Carter's `e`. -/
+theorem carter_form {a s l e t' : ℝ} (hs : s ≠ 0) :
+    t'^2 + (l/s-a*s)^2 = e + (l-a)^2 ↔
+    t'^2 = e + a^2*(1-s^2) - l^2*(1-s^2)/s^2 := by
+  have h : (l/s-a*s)^2 = l^2*(1-s^2)/s^2 + l^2 - 2*a*l + a^2*s^2 := by crunch
+  constructor <;> intro h'
+  · linear_combination h' - h
+  · linear_combination h' + h
+
+/-! ## Hamilton's equations
+
+In Mino time a null ray is generated by Σ times the null Hamiltonian,
+`(Δ p² - P²/Δ)/2 + (q² + (l/sin θ - a sin θ)²)/2` with `P = r²+a²-al`. -/
+
+def radialForce (a l r p : ℝ) : ℝ :=
+  -((r-1)*p^2) + (2*r*(r^2+a^2-a*l)*delta a r - (r^2+a^2-a*l)^2*(r-1))/delta a r^2
+
+def polarForce (a l x : ℝ) : ℝ :=
+  Real.cos x*(l^2/Real.sin x^3 - a^2*Real.sin x)
+
+def separation (a l x q : ℝ) : ℝ := q^2 + (l/Real.sin x - a*Real.sin x)^2
+
+theorem delta_slope (a r : ℝ) : HasDerivAt (fun x => delta a x) (2*r-2) r := by
+  have dx := hasDerivAt_id' r
+  have h := ((dx.pow 2).sub (dx.const_mul 2)).add_const (a^2)
+  exact h.congr_deriv (by crunch)
+
+theorem radial_force {a l p r : ℝ} (hD : delta a r ≠ 0) :
+    HasDerivAt (fun x => (delta a x*p^2 - (x^2+a^2-a*l)^2/delta a x)/2)
+      (-radialForce a l r p) r := by
+  have dx := hasDerivAt_id' r
+  have dd := delta_slope a r
+  have dP := ((dx.pow 2).add_const (a^2)).sub_const (a*l)
+  have h := ((dd.mul_const (p^2)).sub ((dP.pow 2).div dd hD)).div_const 2
+  exact h.congr_deriv (by unfold radialForce; crunch)
+
+theorem polar_force {a l q x : ℝ} (hs : Real.sin x ≠ 0) :
+    HasDerivAt (fun y => separation a l y q/2) (-polarForce a l x) x := by
+  have ds := Real.hasDerivAt_sin x
+  have h := ((((hasDerivAt_const x l).div ds hs).sub (ds.const_mul a)).pow 2).const_add
+    (q^2) |>.div_const 2
+  exact h.congr_deriv (by unfold polarForce; crunch)
+
+/-- Carter's constant is conserved. -/
+theorem carter {a l : ℝ} {x q : ℝ → ℝ} {U : Set ℝ} (ho : IsOpen U)
+    (hc : IsPreconnected U) (hs : ∀ t ∈ U, Real.sin (x t) ≠ 0)
+    (hx : ∀ t ∈ U, HasDerivAt x (q t) t)
+    (hq : ∀ t ∈ U, HasDerivAt q (polarForce a l (x t)) t)
+    {t₁ t₂ : ℝ} (h₁ : t₁ ∈ U) (h₂ : t₂ ∈ U) :
+    separation a l (x t₁) (q t₁) = separation a l (x t₂) (q t₂) := by
+  have d : ∀ t ∈ U, HasDerivAt (fun t => separation a l (x t) (q t)) 0 t := by
+    intro t ht
+    have hst := hs t ht
+    have ds := (hx t ht).sin
+    have h := ((hq t ht).pow 2).add
+      ((((hasDerivAt_const t l).div ds hst).sub (ds.const_mul a)).pow 2)
+    exact h.congr_deriv (by unfold polarForce; crunch)
+  exact ho.is_const_of_deriv_eq_zero hc
+    (fun t ht => (d t ht).differentiableAt.differentiableWithinAt)
+    (fun t ht => (d t ht).deriv) h₁ h₂
+
+/-! ## The radial equation -/
+
+/-- Slope of the inverse radius divided by it: `u'' = u * bend u`. -/
+def bend (a l e u : ℝ) : ℝ :=
+  (a^2-(e+l^2)) + u*(3*(e+(l-a)^2) - 2*a^2*e*u)
+
+/-- The polynomial `pull` of kerr.js and optics.js. -/
+def pull (a l e u : ℝ) : ℝ := u*bend a l e u
+
+/-- Squared rate of the inverse radius. Its roots are turning points. -/
+def W (a l e u : ℝ) : ℝ :=
+  (1+(a^2-a*l)*u^2)^2 - u^2*(1-2*u+a^2*u^2)*(e+(l-a)^2)
+
+theorem potential_in_r {a l e r : ℝ} (h0 : r ≠ 0) :
+    W a l e (1/r) = ((r^2+a^2-a*l)^2 - delta a r*(e+(l-a)^2))/r^4 := by
+  unfold W delta
+  crunch
+
+theorem pull_in_r {a l e r : ℝ} (h0 : r ≠ 0) :
+    pull a l e (1/r) = -(2*r*(r^2+a^2-a*l) - (r-1)*(e+(l-a)^2))/r^2
+      + 2*((r^2+a^2-a*l)^2 - delta a r*(e+(l-a)^2))/r^3 := by
+  unfold pull bend delta
+  crunch
+
+/-- Rate of `1/r` for a ray with radial momentum `p`. -/
+def inward (a r p : ℝ) : ℝ := -(delta a r*p)/r^2
+
+theorem null_first_integral {a l e r p : ℝ} (h0 : r ≠ 0)
+    (null : (delta a r*p)^2 + delta a r*(e+(l-a)^2) = (r^2+a^2-a*l)^2) :
+    inward a r p^2 = W a l e (1/r) := by
+  rw [potential_in_r h0, ← null]
+  unfold inward
+  crunch
+
+/-- Hamilton's equations give the second-order equation of the solver. It has
+no square root, so nothing special happens at a turning point. -/
+theorem radial_equation {a l e : ℝ} {r p : ℝ → ℝ} {t : ℝ} (h0 : r t ≠ 0)
+    (hD : delta a (r t) ≠ 0)
+    (hr : HasDerivAt r (delta a (r t)*p t) t)
+    (hp : HasDerivAt p (radialForce a l (r t) (p t)) t)
+    (null : (delta a (r t)*p t)^2 + delta a (r t)*(e+(l-a)^2) = (r t^2+a^2-a*l)^2) :
+    HasDerivAt (fun x => 1/r x) (inward a (r t) (p t)) t ∧
+    HasDerivAt (fun x => inward a (r x) (p x)) (pull a l e (1/r t)) t := by
+  constructor
+  · have h := (hasDerivAt_const t (1:ℝ)).div hr h0
+    exact h.congr_deriv (by unfold inward; crunch)
+  · have hd : HasDerivAt (fun x => delta a (r x)) ((2*r t-2)*(delta a (r t)*p t)) t :=
+      (delta_slope a (r t)).comp t hr
+    have hf : delta a (r t)*radialForce a l (r t) (p t) =
+        2*r t*(r t^2+a^2-a*l) - (r t-1)*(2*(delta a (r t)*p t^2) + (e+(l-a)^2)) := by
+      unfold radialForce
+      rw [← null]
+      crunch
+    have h := ((hd.mul hp).neg).div (hr.pow 2) (pow_ne_zero 2 h0)
+    refine h.congr_deriv ?_
+    have hX : (2*r t-2)*(delta a (r t)*p t)*p t
+        + delta a (r t)*radialForce a l (r t) (p t) =
+        2*r t*(r t^2+a^2-a*l) - (r t-1)*(e+(l-a)^2) := by
+      linear_combination hf
+    have hY : (delta a (r t)*p t)^2 =
+        (r t^2+a^2-a*l)^2 - delta a (r t)*(e+(l-a)^2) := by
+      linear_combination null
+    rw [pull_in_r h0, ← hX, ← hY]
+    crunch
+
+theorem potential_slope (a l e u : ℝ) : HasDerivAt (W a l e) (2*pull a l e u) u := by
+  have dx := hasDerivAt_id' u
+  have h := ((((dx.pow 2).const_mul (a^2-a*l)).const_add 1).pow 2).sub
+    (((dx.pow 2).mul (((dx.const_mul 2).const_sub 1).add
+      ((dx.pow 2).const_mul (a^2)))).mul_const (e+(l-a)^2))
+  exact h.congr_deriv (by unfold pull bend; crunch)
+
+/-- Solutions of the integrated equation keep `w² - W u` constant. -/
+theorem first_integral {a l e : ℝ} {u w : ℝ → ℝ} {U : Set ℝ} (ho : IsOpen U)
+    (hc : IsPreconnected U) (hu : ∀ t ∈ U, HasDerivAt u (w t) t)
+    (hw : ∀ t ∈ U, HasDerivAt w (pull a l e (u t)) t)
+    {t₁ t₂ : ℝ} (h₁ : t₁ ∈ U) (h₂ : t₂ ∈ U) :
+    w t₁^2 - W a l e (u t₁) = w t₂^2 - W a l e (u t₂) := by
+  have d : ∀ t ∈ U, HasDerivAt (fun t => w t^2 - W a l e (u t)) 0 t := by
+    intro t ht
+    have h := ((hw t ht).pow 2).sub ((potential_slope a l e (u t)).comp t (hu t ht))
+    exact h.congr_deriv (by crunch)
+  exact ho.is_const_of_deriv_eq_zero hc
+    (fun t ht => (d t ht).differentiableAt.differentiableWithinAt)
+    (fun t ht => (d t ht).deriv) h₁ h₂
+
+/-! ## The polar motion on the unit sphere -/
+
+/-- With `n = (sin θ cos φ, sin θ sin φ, cos θ)` and `φ' = -l/sin² θ` these are
+the components of the velocity `m`. -/
+theorem sphere_velocity {l : ℝ} {x q f : ℝ → ℝ} {t : ℝ} (hs : Real.sin (x t) ≠ 0)
+    (hx : HasDerivAt x (q t) t) (hf : HasDerivAt f (-(l/Real.sin (x t)^2)) t) :
+    HasDerivAt (fun t => Real.sin (x t)*Real.cos (f t))
+      (Real.cos (x t)*q t*Real.cos (f t) + l/Real.sin (x t)*Real.sin (f t)) t ∧
+    HasDerivAt (fun t => Real.sin (x t)*Real.sin (f t))
+      (Real.cos (x t)*q t*Real.sin (f t) - l/Real.sin (x t)*Real.cos (f t)) t ∧
+    HasDerivAt (fun t => Real.cos (x t)) (-(Real.sin (x t)*q t)) t := by
+  refine ⟨?_, ?_, ?_⟩
+  · exact (hx.sin.mul hf.cos).congr_deriv (by crunch)
+  · exact (hx.sin.mul hf.sin).congr_deriv (by crunch)
+  · exact hx.cos.congr_deriv (by crunch)
+
+/-- The velocity obeys `m' = -(K + 2a²n_z²) n + a² n_z ẑ`, the function `swing`
+of kerr.js and optics.js. There is no division by `sin θ`. -/
+theorem sphere_equation {a l e : ℝ} {x q f : ℝ → ℝ} {t : ℝ}
+    (hs : Real.sin (x t) ≠ 0) (hx : HasDerivAt x (q t) t)
+    (hq : HasDerivAt q (polarForce a l (x t)) t)
+    (hf : HasDerivAt f (-(l/Real.sin (x t)^2)) t)
+    (hsep : separation a l (x t) (q t) = e+(l-a)^2) :
+    HasDerivAt (fun t => Real.cos (x t)*q t*Real.cos (f t)
+        + l/Real.sin (x t)*Real.sin (f t))
+      (-((e+l^2)+2*a^2*Real.cos (x t)^2)*(Real.sin (x t)*Real.cos (f t))) t ∧
+    HasDerivAt (fun t => Real.cos (x t)*q t*Real.sin (f t)
+        - l/Real.sin (x t)*Real.cos (f t))
+      (-((e+l^2)+2*a^2*Real.cos (x t)^2)*(Real.sin (x t)*Real.sin (f t))) t ∧
+    HasDerivAt (fun t => -(Real.sin (x t)*q t))
+      (-((e+l^2)+2*a^2*Real.cos (x t)^2)*Real.cos (x t) + a^2*Real.cos (x t)) t := by
+  have hsc := Real.sin_sq_add_cos_sq (x t)
+  obtain ⟨m, hm⟩ : ∃ m, m = l/Real.sin (x t)^2 := ⟨_, rfl⟩
+  have hl : l = m*Real.sin (x t)^2 := by rw [hm]; crunch
+  have hls : l/Real.sin (x t) = m*Real.sin (x t) := by rw [hm]; crunch
+  have hF : polarForce a l (x t) =
+      Real.cos (x t)*(m^2*Real.sin (x t) - a^2*Real.sin (x t)) := by
+    unfold polarForce
+    rw [hm]
+    crunch
+  have hr : HasDerivAt (fun t => l/Real.sin (x t)) (-(m*Real.cos (x t)*q t)) t := by
+    have h := (hasDerivAt_const t l).div hx.sin hs
+    exact h.congr_deriv (by rw [hm]; crunch)
+  rw [← hm] at hf
+  rw [hF] at hq
+  unfold separation at hsep
+  rw [hls] at hsep
+  have hsep' : q t^2 + (m*Real.sin (x t)-a*Real.sin (x t))^2 =
+      e+(m*Real.sin (x t)^2-a)^2 := by rw [← hl]; exact hsep
+  have hK : e+l^2 = e+(m*Real.sin (x t)^2)^2 := by rw [← hl]
+  rw [hK]
+  refine ⟨?_, ?_, ?_⟩
+  · have h := ((hx.cos.mul hq).mul hf.cos).add (hr.mul hf.sin)
+    refine h.congr_deriv ?_
+    rw [hls]
+    linear_combination (Real.cos (f t)*Real.sin (x t)*(m^2+a^2))*hsc
+      - (Real.sin (x t)*Real.cos (f t))*hsep'
+  · have h := ((hx.cos.mul hq).mul hf.sin).sub (hr.mul hf.cos)
+    refine h.congr_deriv ?_
+    rw [hls]
+    linear_combination (Real.sin (f t)*Real.sin (x t)*(m^2+a^2))*hsc
+      - (Real.sin (x t)*Real.sin (f t))*hsep'
+  · have h := (hx.sin.mul hq).neg
+    refine h.congr_deriv ?_
+    linear_combination (2*a^2*Real.cos (x t))*hsc - Real.cos (x t)*hsep'
+
+/-- A Grönwall argument for the three constraint defects of the sphere. -/
+theorem constraint_vanishes {S P E q : ℝ → ℝ} {M T : ℝ}
+    (hS : ∀ t ∈ Set.Icc 0 T, HasDerivAt S (2*P t) t)
+    (hP : ∀ t ∈ Set.Icc 0 T, HasDerivAt P (E t - q t*S t) t)
+    (hE : ∀ t ∈ Set.Icc 0 T, HasDerivAt E (-(2*q t*P t)) t)
+    (hq : ∀ t ∈ Set.Icc 0 T, |q t| ≤ M)
+    (h1 : S 0 = 0) (h2 : P 0 = 0) (h3 : E 0 = 0) :
+    ∀ t ∈ Set.Icc 0 T, S t = 0 ∧ P t = 0 ∧ E t = 0 := by
+  have dN : ∀ t ∈ Set.Icc 0 T, HasDerivAt (fun t => S t^2+P t^2+E t^2)
+      (2*S t*(2*P t) + 2*P t*(E t - q t*S t) + 2*E t*(-(2*q t*P t))) t := by
+    intro t ht
+    have h := (((hS t ht).pow 2).add ((hP t ht).pow 2)).add ((hE t ht).pow 2)
+    exact h.congr_deriv (by crunch)
+  intro t ht
+  have g := norm_le_gronwallBound_of_norm_deriv_right_le
+    (f := fun t => S t^2+P t^2+E t^2)
+    (f' := fun t => 2*S t*(2*P t) + 2*P t*(E t - q t*S t) + 2*E t*(-(2*q t*P t)))
+    (δ := 0) (K := 3+3*M) (ε := 0) (a := 0) (b := T)
+    (fun s hs => (dN s hs).continuousAt.continuousWithinAt)
+    (fun s hs => (dN s ⟨hs.1, hs.2.le⟩).hasDerivWithinAt)
+    (by simp [h1, h2, h3])
+    (by
+      intro s hs
+      have hb := hq s ⟨hs.1, hs.2.le⟩
+      have hM : 0 ≤ M := (abs_nonneg _).trans hb
+      obtain ⟨hl, hu⟩ := abs_le.mp hb
+      have hA : 0 ≤ M + q s := by linarith
+      have hB : 0 ≤ M - q s := by linarith
+      have hN : 0 ≤ S s^2+P s^2+E s^2 := by positivity
+      simp only [Real.norm_eq_abs, add_zero]
+      rw [abs_of_nonneg hN, abs_le]
+      constructor <;>
+      nlinarith [mul_nonneg hA (sq_nonneg (S s+P s)), mul_nonneg hB (sq_nonneg (S s-P s)),
+        mul_nonneg hA (sq_nonneg (S s-P s)), mul_nonneg hB (sq_nonneg (S s+P s)),
+        mul_nonneg hA (sq_nonneg (P s+E s)), mul_nonneg hB (sq_nonneg (P s-E s)),
+        mul_nonneg hA (sq_nonneg (P s-E s)), mul_nonneg hB (sq_nonneg (P s+E s)),
+        sq_nonneg (S s-P s), sq_nonneg (P s-E s), sq_nonneg (S s+P s),
+        sq_nonneg (P s+E s), mul_nonneg hM (sq_nonneg (S s)),
+        mul_nonneg hM (sq_nonneg (E s)), sq_nonneg (S s), sq_nonneg (E s)])
+    t ht
+  rw [gronwallBound_ε0_δ0] at g
+  have hN : S t^2+P t^2+E t^2 = 0 := norm_le_zero_iff.mp g
+  refine ⟨?_, ?_, ?_⟩ <;> apply (pow_eq_zero_iff two_ne_zero).mp <;>
+    nlinarith [sq_nonneg (S t), sq_nonneg (P t), sq_nonneg (E t)]
+
+/-- The polar equation keeps `|n| = 1`, `n·m = 0` and
+`|m|² - a² n_z² = K` once they hold at the camera. -/
+theorem sphere_invariant {a K T : ℝ} {x y z u v w : ℝ → ℝ}
+    (hx : ∀ t ∈ Set.Icc 0 T, HasDerivAt x (u t) t)
+    (hy : ∀ t ∈ Set.Icc 0 T, HasDerivAt y (v t) t)
+    (hz : ∀ t ∈ Set.Icc 0 T, HasDerivAt z (w t) t)
+    (hu : ∀ t ∈ Set.Icc 0 T, HasDerivAt u (-(K+2*a^2*z t^2)*x t) t)
+    (hv : ∀ t ∈ Set.Icc 0 T, HasDerivAt v (-(K+2*a^2*z t^2)*y t) t)
+    (hw : ∀ t ∈ Set.Icc 0 T, HasDerivAt w (-(K+2*a^2*z t^2)*z t + a^2*z t) t)
+    (h1 : x 0^2+y 0^2+z 0^2 = 1) (h2 : x 0*u 0+y 0*v 0+z 0*w 0 = 0)
+    (h3 : u 0^2+v 0^2+w 0^2-a^2*z 0^2 = K) :
+    ∀ t ∈ Set.Icc 0 T, x t^2+y t^2+z t^2 = 1 ∧ x t*u t+y t*v t+z t*w t = 0 ∧
+      u t^2+v t^2+w t^2-a^2*z t^2 = K := by
+  have hc : ContinuousOn (fun t => K+2*a^2*z t^2) (Set.Icc 0 T) :=
+    continuousOn_const.add (continuousOn_const.mul
+      (ContinuousOn.pow (fun t ht => (hz t ht).continuousAt.continuousWithinAt) 2))
+  obtain ⟨M, hM⟩ := isCompact_Icc.exists_bound_of_continuousOn hc
+  have key := constraint_vanishes (S := fun t => x t^2+y t^2+z t^2-1)
+    (P := fun t => x t*u t+y t*v t+z t*w t)
+    (E := fun t => u t^2+v t^2+w t^2-a^2*z t^2-K)
+    (q := fun t => K+2*a^2*z t^2) (M := M) (T := T)
+    (by
+      intro t ht
+      have h := ((((hx t ht).pow 2).add ((hy t ht).pow 2)).add ((hz t ht).pow 2)).sub_const 1
+      exact h.congr_deriv (by crunch))
+    (by
+      intro t ht
+      have h := (((hx t ht).mul (hu t ht)).add ((hy t ht).mul (hv t ht))).add
+        ((hz t ht).mul (hw t ht))
+      exact h.congr_deriv (by crunch))
+    (by
+      intro t ht
+      have h := (((((hu t ht).pow 2).add ((hv t ht).pow 2)).add ((hw t ht).pow 2)).sub
+        (((hz t ht).pow 2).const_mul (a^2))).sub_const K
+      exact h.congr_deriv (by crunch))
+    (fun t ht => hM t ht)
+    (by beta_reduce; linarith) (by beta_reduce; linarith) (by beta_reduce; linarith)
+  intro t ht
+  obtain ⟨k1, k2, k3⟩ := key t ht
+  beta_reduce at k1 k2 k3
+  exact ⟨by linarith, k2, by linarith⟩
+
+/-- The axial angular momentum of the unit vector is constant. -/
+theorem axial_invariant {x y u v k : ℝ → ℝ} {U : Set ℝ} (ho : IsOpen U)
+    (hc : IsPreconnected U)
+    (hx : ∀ t ∈ U, HasDerivAt x (u t) t) (hy : ∀ t ∈ U, HasDerivAt y (v t) t)
+    (hu : ∀ t ∈ U, HasDerivAt u (-k t*x t) t) (hv : ∀ t ∈ U, HasDerivAt v (-k t*y t) t)
+    {t₁ t₂ : ℝ} (h₁ : t₁ ∈ U) (h₂ : t₂ ∈ U) :
+    x t₁*v t₁ - y t₁*u t₁ = x t₂*v t₂ - y t₂*u t₂ := by
+  have d : ∀ t ∈ U, HasDerivAt (fun t => x t*v t - y t*u t) 0 t := by
+    intro t ht
+    have h := ((hx t ht).mul (hv t ht)).sub ((hy t ht).mul (hu t ht))
+    exact h.congr_deriv (by crunch)
+  exact ho.is_const_of_deriv_eq_zero hc
+    (fun t ht => (d t ht).differentiableAt.differentiableWithinAt)
+    (fun t ht => (d t ht).deriv) h₁ h₂
+
+/-! ## The camera -/
+
+/-- The state that `launch` assigns to a pixel of a zero-angular-momentum
+observer lies on the null cone. Here `q` and `c` are the cosine and sine of
+the camera's elevation and `(d0, d1, d2)` is the unit view direction. -/
+theorem camera_null {a r q c d0 d1 d2 S D A E : ℝ} (h0 : r ≠ 0)
+    (hc : q^2+c^2 = 1) (hd : d0^2+d1^2+d2^2 = 1)
+    (hS : S = r^2+a^2*c^2) (hD : D = delta a r) (hA : A = (r^2+a^2)^2-a^2*D*q^2)
+    (pS : 0 < S) (pD : 0 < D) (pA : 0 < A)
+    (hE : E = √(S*D/A) - 2*a*r/A*√(A/S)*q*d1) (hE0 : E ≠ 0) :
+    (√(S*D)*d0/(E*r^2))^2 = W a (-(q*(√(A/S)*d1/E)))
+      ((√S*d2/E)^2 + (√(A/S)*d1/E)^2 - a^2*c^2 - (q*(√(A/S)*d1/E))^2) (1/r) := by
+  have h1 : √(S*D/A)^2*A = S*D := by
+    rw [Real.sq_sqrt (by positivity)]
+    crunch
+  have h2 : √(A/S)^2*S = A := by
+    rw [Real.sq_sqrt (by positivity)]
+    crunch
+  have h4 : √(S*D)^2 = S*D := Real.sq_sqrt (by positivity)
+  have h5 : √S^2 = S := Real.sq_sqrt pS.le
+  generalize √(S*D/A) = ε at *
+  generalize √(A/S) = ρ at *
+  generalize √(S*D) = δ at *
+  generalize √S = σ at *
+  have hc' : c^2 = 1-q^2 := by linarith
+  have hS' : S = r^2+a^2*(1-q^2) := by rw [hS, hc']
+  have hD' : D = r^2-2*r+a^2 := hD
+  have h3 : E*A = ε*A - 2*a*r*ρ*q*d1 := by
+    rw [hE]
+    crunch
+  have hid : A*(a^2*q^2-D) - 4*a^2*r^2*q^2 + D*S^2 = 0 := by
+    rw [hA, hS', hD']
+    ring
+  have hX : (E*A+2*a*r*q*(ρ*d1))^2 = S*D*A := by
+    have : E*A+2*a*r*q*(ρ*d1) = ε*A := by linear_combination h3
+    rw [this]
+    linear_combination A*h1
+  have hR : ((E*(r^2+a^2)+a*q*(ρ*d1))^2 - D*(S*d2^2+(ρ*d1)^2+a^2*q^2*E^2
+      +2*a*q*(ρ*d1)*E))*A = S*D*d0^2*A := by
+    linear_combination hX + (ρ*d1)^2*hid - D*S*d1^2*h2 - S*D*A*hd
+      - E^2*A*hA - 2*a*q*(ρ*d1)*E*A*hD'
+  have hR' := mul_right_cancel₀ pA.ne' hR
+  have hW : ∀ M N : ℝ, W a (-(q*M)) (N^2+M^2-a^2*c^2-(q*M)^2) (1/r) =
+      ((r^2+a^2+a*q*M)^2 - D*(N^2+M^2+2*a*q*M+a^2*q^2))/r^4 := by
+    intro M N
+    rw [potential_in_r h0, hc', ← hD]
+    congr 1
+    ring
+  rw [hW]
+  have hL : (δ*d0/(E*r^2))^2 = S*D*d0^2/(E^2*r^4) := by
+    rw [← h4]
+    crunch
+  have hN : (r^2+a^2+a*q*(ρ*d1/E))^2 - D*((σ*d2/E)^2+(ρ*d1/E)^2+2*a*q*(ρ*d1/E)+a^2*q^2) =
+      ((E*(r^2+a^2)+a*q*(ρ*d1))^2 - D*(σ^2*d2^2+(ρ*d1)^2+a^2*q^2*E^2
+      +2*a*q*(ρ*d1)*E))/E^2 := by
+    crunch
+  rw [hL, hN, h5, hR', div_div]
+
+/-! ## The horizon and the regular clocks -/
+
+def horizon (a : ℝ) : ℝ := 1+√(1-a^2)
+def inner (a : ℝ) : ℝ := a^2/(1+√(1-a^2))
+
+theorem inner_root {a : ℝ} (ha : a^2 ≤ 1) : inner a = 1-√(1-a^2) := by
+  have h := Real.sq_sqrt (sub_nonneg.mpr ha)
+  have hp : 1+√(1-a^2) ≠ 0 := by positivity
+  unfold inner
+  rw [div_eq_iff hp]
+  linear_combination h
+
+theorem horizon_factor {a : ℝ} (ha : a^2 ≤ 1) (r : ℝ) :
+    delta a r = (r-horizon a)*(r-inner a) := by
+  have h := Real.sq_sqrt (sub_nonneg.mpr ha)
+  rw [inner_root ha]
+  unfold delta horizon
+  linear_combination -h
+
+theorem exterior {a r : ℝ} (ha : a^2 ≤ 1) (hr : horizon a < r) : 0 < delta a r := by
+  rw [horizon_factor ha]
+  have hm : inner a ≤ horizon a := by
+    rw [inner_root ha]
+    unfold horizon
+    linarith [Real.sqrt_nonneg (1-a^2)]
+  exact mul_pos (by linarith) (by linarith)
+
+/-- The divergent part of the azimuth, in closed form. -/
+theorem azimuth_primitive {a r : ℝ} (ha : a^2 < 1) (hr : horizon a < r) :
+    HasDerivAt (fun x => a/(horizon a-inner a)*Real.log ((x-horizon a)/(x-inner a)))
+      (a/delta a r) r := by
+  have hg : inner a < horizon a := by
+    rw [inner_root ha.le]
+    unfold horizon
+    linarith [Real.sqrt_pos.mpr (sub_pos.mpr ha)]
+  rw [horizon_factor ha.le]
+  generalize horizon a = p at *
+  generalize inner a = m at *
+  have h1 : r-p ≠ 0 := (show 0 < r-p by linarith).ne'
+  have h2 : r-m ≠ 0 := (show 0 < r-m by linarith).ne'
+  have h3 : p-m ≠ 0 := (show 0 < p-m by linarith).ne'
+  have dx := hasDerivAt_id' r
+  have h := (((dx.sub_const p).div (dx.sub_const m) h2).log
+    (div_ne_zero h1 h2)).const_mul (a/(p-m))
+  exact h.congr_deriv (by crunch)
+
+/-- The divergent part of the travel time, in closed form. -/
+theorem time_primitive {a r : ℝ} (ha : a^2 < 1) (hr : horizon a < r) :
+    HasDerivAt (fun x => x + 2/(horizon a-inner a)*(horizon a*Real.log ((x-horizon a)/2)
+      - inner a*Real.log ((x-inner a)/2))) ((r^2+a^2)/delta a r) r := by
+  have hg : inner a < horizon a := by
+    rw [inner_root ha.le]
+    unfold horizon
+    linarith [Real.sqrt_pos.mpr (sub_pos.mpr ha)]
+  have hD := (exterior ha.le hr).ne'
+  have hf := horizon_factor ha.le r
+  generalize horizon a = p at *
+  generalize inner a = m at *
+  have h1 : r-p ≠ 0 := (show 0 < r-p by linarith).ne'
+  have h2 : r-m ≠ 0 := (show 0 < r-m by linarith).ne'
+  have h3 : p-m ≠ 0 := (show 0 < p-m by linarith).ne'
+  have dx := hasDerivAt_id' r
+  have h := dx.add (((((dx.sub_const p).div_const 2).log
+    (div_ne_zero h1 two_ne_zero)).const_mul p).sub
+    ((((dx.sub_const m).div_const 2).log (div_ne_zero h2 two_ne_zero)).const_mul m)
+    |>.const_mul (2/(p-m)))
+  refine h.congr_deriv ?_
+  trans 1 + 2*r/delta a r
+  · rw [hf]
+    crunch
+  · rw [eq_div_iff hD, add_mul, div_mul_cancel₀ _ hD]
+    unfold delta
+    ring
+
+/-- Rationalization that removes the pole at the horizon, as in `rates`. -/
+theorem regular_rate {a l e u w : ℝ} (h : w^2 = W a l e u) (hu : u ≠ 0)
+    (hD : 1-2*u+a^2*u^2 ≠ 0) (hQ : 1+(a^2-a*l)*u^2+|w| ≠ 0) :
+    (1+(a^2-a*l)*u^2-|w|)/(u^2*(1-2*u+a^2*u^2)) =
+      (e+(l-a)^2)/(1+(a^2-a*l)*u^2+|w|) := by
+  have hw : |w|^2 = W a l e u := by rw [sq_abs, h]
+  unfold W at hw
+  rw [div_eq_div_iff (mul_ne_zero (pow_ne_zero 2 hu) hD) hQ]
+  linear_combination -hw
+
+/-- Azimuth and time split into the integrated regular rate and the radial
+speed `r²|w|` times the derivative of the closed form. -/
+theorem clock_rates {a l e r s w : ℝ} (h0 : r ≠ 0) (hD : delta a r ≠ 0)
+    (h : w^2 = W a l e (1/r)) (hQ : 1+(a^2-a*l)*(1/r)^2+|w| ≠ 0) :
+    -a + a*(r^2+a^2-a*l)/delta a r =
+      a*((e+(l-a)^2)/(1+(a^2-a*l)*(1/r)^2+|w|)*(1/r)^2-1) + r^2*|w|*(a/delta a r) ∧
+    (r^2+a^2)*(r^2+a^2-a*l)/delta a r + a*(l-a*s^2) =
+      ((1+a^2*(1/r)^2)*((e+(l-a)^2)/(1+(a^2-a*l)*(1/r)^2+|w|)) + a*(l-a*s^2))
+        + r^2*|w|*((r^2+a^2)/delta a r) := by
+  have hu : 1/r ≠ 0 := one_div_ne_zero h0
+  have hd : 1-2*(1/r)+a^2*(1/r)^2 = delta a r/r^2 := by
+    unfold delta
+    crunch
+  have hd0 : 1-2*(1/r)+a^2*(1/r)^2 ≠ 0 := by
+    rw [hd]
+    exact div_ne_zero hD (pow_ne_zero 2 h0)
+  rw [← regular_rate h hu hd0 hQ, hd]
+  generalize |w| = v
+  generalize delta a r = D at *
+  constructor <;> crunch
+
+/-! ## The critical curve -/
+
+/-- Discriminant of `bend`. -/
+def disc (a l e : ℝ) : ℝ :=
+  (3*(e+(l-a)^2))^2 - 4*(a^2-(e+l^2))*(-2*a^2*e)
+
+/-- Inverse radius of the spherical photon orbit, as in the shader. -/
+def fold (a l e : ℝ) : ℝ :=
+  -2*(a^2-(e+l^2))/(3*(e+(l-a)^2)+√(max 0 (disc a l e)))
+
+/-- The shader function `margin`. It vanishes on the critical curve. -/
+def margin (a l e : ℝ) : ℝ :=
+  1+fold a l e*fold a l e*((a^2-(e+l^2))+fold a l e*(3*(e+(l-a)^2)/1.5
+    +fold a l e*0.5*(-2*a^2*e)))
+
+theorem margin_is_potential (a l e : ℝ) : margin a l e = W a l e (fold a l e) := by
+  unfold margin W
+  ring
+
+theorem fold_critical {a l e : ℝ} (h1 : a^2-(e+l^2) < 0) (h2 : 0 < e+(l-a)^2)
+    (h : 0 ≤ disc a l e) :
+    0 < fold a l e ∧ bend a l e (fold a l e) = 0 ∧
+    0 ≤ 3*(e+(l-a)^2) + 2*(-2*a^2*e)*fold a l e := by
+  have hs := Real.sq_sqrt h
+  have hn := Real.sqrt_nonneg (disc a l e)
+  have hx : fold a l e = -2*(a^2-(e+l^2))/(3*(e+(l-a)^2)+√(disc a l e)) := by
+    unfold fold
+    rw [max_eq_right h]
+  have hd : disc a l e = (3*(e+(l-a)^2))^2 - 4*(a^2-(e+l^2))*(-2*a^2*e) := rfl
+  have hb : bend a l e (fold a l e) =
+      (a^2-(e+l^2)) + fold a l e*(3*(e+(l-a)^2) + (-2*a^2*e)*fold a l e) := by
+    unfold bend
+    ring
+  rw [hb]
+  generalize fold a l e = x at *
+  generalize √(disc a l e) = d at *
+  rw [hd] at hs
+  generalize a^2-(e+l^2) = c1 at *
+  generalize e+(l-a)^2 = k at *
+  generalize -2*a^2*e = c3 at *
+  have hp : 0 < 3*k+d := by linarith
+  have hxd : x*(3*k+d) = -2*c1 := by rw [hx, div_mul_cancel₀ _ hp.ne']
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hx]
+    exact div_pos (by linarith) hp
+  · apply (mul_eq_zero.mp (show (3*k+d)^2*(c1+x*(3*k+c3*x)) = 0 by
+      linear_combination c1*hs + (3*k*(3*k+d) + c3*(x*(3*k+d)-2*c1))*hxd)).resolve_left
+    exact pow_ne_zero 2 hp.ne'
+  · have : 3*k+2*c3*x = d := by
+      apply mul_right_cancel₀ hp.ne'
+      linear_combination 2*c3*hxd - hs
+    linarith
+
+theorem mean_slope (a l e : ℝ) {v w : ℝ} (h : v < w) :
+    ∃ s ∈ Set.Ioo v w, 2*(s*bend a l e s)*(w-v) = W a l e w - W a l e v := by
+  obtain ⟨s, hs, hd⟩ := exists_hasDerivAt_eq_slope (W a l e) (fun u => 2*pull a l e u) h
+    (fun u _ => (potential_slope a l e u).continuousAt.continuousWithinAt)
+    (fun u _ => potential_slope a l e u)
+  refine ⟨s, hs, ?_⟩
+  rw [eq_div_iff (sub_pos.mpr h).ne'] at hd
+  exact hd
+
+/-- A ray that turns around outside the horizon has a nonpositive margin. -/
+theorem turning_point {a l e u : ℝ} (ha : a^2 ≤ 1) (hk : 0 < e+(l-a)^2) (hu : 0 < u)
+    (hh : u*horizon a < 1) (hw : W a l e u ≤ 0) :
+    a^2-(e+l^2) < 0 ∧ 0 ≤ disc a l e ∧ margin a l e ≤ 0 := by
+  have hp : 0 < horizon a := by unfold horizon; positivity
+  have huh : u < 1/horizon a := (lt_div_iff₀ hp).mpr hh
+  have wh : 0 ≤ W a l e (1/horizon a) := by
+    rw [potential_in_r hp.ne', horizon_factor ha, sub_self, zero_mul, zero_mul, sub_zero]
+    positivity
+  have w0 : W a l e 0 = 1 := by unfold W; ring
+  obtain ⟨s, hs, ds⟩ := mean_slope a l e hu
+  obtain ⟨t, ht, dt⟩ := mean_slope a l e huh
+  have s0 : 0 < s := hs.1
+  have t0 : 0 < t := hu.trans ht.1
+  have st : s < t := hs.2.trans ht.1
+  have bs : bend a l e s < 0 := by
+    by_contra! hn
+    have := mul_nonneg (mul_nonneg s0.le hn) hu.le
+    nlinarith
+  have bt : 0 ≤ bend a l e t := by
+    by_contra! hn
+    have := mul_pos (mul_pos t0 (neg_pos.mpr hn)) (sub_pos.mpr huh)
+    nlinarith
+  have hb : ∀ v, bend a l e v = (a^2-(e+l^2)) + v*(3*(e+(l-a)^2) + (-2*a^2*e)*v) := by
+    intro v
+    unfold bend
+    ring
+  have hdisc : disc a l e = (3*(e+(l-a)^2))^2 - 4*(a^2-(e+l^2))*(-2*a^2*e) := rfl
+  have hc : a^2-(e+l^2) < 0 := by
+    rw [hb] at bs bt
+    generalize a^2-(e+l^2) = c1 at *
+    generalize e+(l-a)^2 = k at *
+    generalize -2*a^2*e = c3 at *
+    by_contra! hn
+    have hA : 3*k+c3*s < 0 := by
+      by_contra! h
+      nlinarith [mul_nonneg s0.le h]
+    have h3 : c3 < 0 := by
+      by_contra! h
+      nlinarith [mul_nonneg h s0.le]
+    nlinarith [mul_pos (neg_pos.mpr h3) (sub_pos.mpr st),
+      mul_pos (sub_pos.mpr st) (neg_pos.mpr hA),
+      mul_pos t0 (mul_pos (neg_pos.mpr h3) (sub_pos.mpr st))]
+  have hdn : 0 ≤ disc a l e := by
+    rw [hb] at bt
+    rw [hdisc]
+    generalize a^2-(e+l^2) = c1 at *
+    generalize e+(l-a)^2 = k at *
+    generalize -2*a^2*e = c3 at *
+    by_contra! hn
+    nlinarith [sq_nonneg (2*c1+3*k*t), mul_pos (neg_pos.mpr hn) (mul_pos t0 t0),
+      mul_nonneg (neg_pos.mpr hc).le bt]
+  refine ⟨hc, hdn, ?_⟩
+  obtain ⟨x0, xr, xs⟩ := fold_critical hc hk hdn
+  rw [margin_is_potential]
+  by_contra! hm
+  have hfac : ∀ v, bend a l e v = (v-fold a l e)*(3*(e+(l-a)^2)
+      + (-2*a^2*e)*(v+fold a l e)) := by
+    intro v
+    rw [hb] at xr ⊢
+    linear_combination xr
+  generalize fold a l e = x at *
+  rcases lt_trichotomy u x with hux | hux | hux
+  · obtain ⟨v, hv, dv⟩ := mean_slope a l e hux
+    have v0 : 0 < v := hu.trans hv.1
+    have bv : 0 < bend a l e v := by
+      by_contra! hn
+      have := mul_nonneg (mul_nonneg v0.le (neg_nonneg.mpr hn)) (sub_pos.mpr hux).le
+      nlinarith
+    rw [hfac] at bv
+    generalize e+(l-a)^2 = k at *
+    generalize -2*a^2*e = c3 at *
+    have hL : 0 ≤ 3*k+c3*(v+x) := by
+      rcases le_total 0 c3 with h3 | h3
+      · nlinarith [mul_nonneg h3 (add_pos v0 x0).le]
+      · nlinarith [mul_nonneg (neg_nonneg.mpr h3) (sub_pos.mpr hv.2).le]
+    nlinarith [mul_nonneg (sub_pos.mpr hv.2).le hL]
+  · rw [hux] at hw
+    linarith
+  · obtain ⟨v, hv, dv⟩ := mean_slope a l e hux
+    have v0 : 0 < v := x0.trans hv.1
+    have bv : bend a l e v < 0 := by
+      by_contra! hn
+      have := mul_nonneg (mul_nonneg v0.le hn) (sub_pos.mpr hux).le
+      nlinarith
+    have vt : v < t := hv.2.trans ht.1
+    rw [hfac] at bv bt
+    generalize e+(l-a)^2 = k at *
+    generalize -2*a^2*e = c3 at *
+    have hA : 3*k+c3*(v+x) < 0 := by
+      by_contra! h
+      nlinarith [mul_nonneg (sub_pos.mpr hv.1).le h]
+    have h3 : c3 < 0 := by
+      by_contra! h
+      nlinarith [mul_nonneg h (add_pos v0 x0).le]
+    have hB : 3*k+c3*(t+x) < 0 := by
+      nlinarith [mul_pos (neg_pos.mpr h3) (sub_pos.mpr vt)]
+    nlinarith [mul_pos (sub_pos.mpr (hv.1.trans vt)) (neg_pos.mpr hB)]
+
+/-- A positive margin means capture: the ray meets no turning point between
+infinity and the horizon. This holds for every spin and every ray. -/
+theorem capture {a l e u : ℝ} (ha : a^2 ≤ 1) (hk : 0 < e+(l-a)^2)
+    (hm : 0 < margin a l e) (hu : 0 ≤ u) (hh : u*horizon a < 1) : 0 < W a l e u := by
+  rcases hu.eq_or_lt with rfl | hu
+  · unfold W
+    norm_num
+  · by_contra! hw
+    exact absurd (turning_point ha hk hu hh hw).2.2 (not_le.mpr hm)
+
+/-- A negative margin gives a turning point before the critical radius. -/
+theorem turns {a l e : ℝ} (h1 : a^2-(e+l^2) < 0) (hk : 0 < e+(l-a)^2)
+    (h : 0 ≤ disc a l e) (hm : margin a l e < 0) :
+    ∃ u ∈ Set.Ioo 0 (fold a l e), W a l e u = 0 := by
+  have x0 := (fold_critical h1 hk h).1
+  rw [margin_is_potential] at hm
+  have w0 : W a l e 0 = 1 := by unfold W; ring
+  have cont : ContinuousOn (W a l e) (Set.Icc 0 (fold a l e)) :=
+    fun u _ => (potential_slope a l e u).continuousAt.continuousWithinAt
+  obtain ⟨u, hu, eq⟩ := intermediate_value_Icc' x0.le cont
+    (Set.mem_Icc.mpr ⟨hm.le, by rw [w0]; norm_num⟩ :
+      (0:ℝ) ∈ Set.Icc (W a l e (fold a l e)) (W a l e 0))
+  refine ⟨u, ⟨lt_of_le_of_ne hu.1 ?_, lt_of_le_of_ne hu.2 ?_⟩, eq⟩
+  · intro he
+    rw [← he, w0] at eq
+    norm_num at eq
+  · intro he
+    rw [he] at eq
+    linarith
+
+/-- Bardeen's constants of the spherical photon orbit at radius `r` are a
+double root of the potential. -/
+theorem spherical_orbit {a l e r : ℝ} (ha : a ≠ 0) (h0 : r ≠ 0) (h1 : r-1 ≠ 0)
+    (hl : l = -(r^3-3*r^2+a^2*r+a^2)/(a*(r-1)))
+    (he : e = r^3*(4*a^2-r*(r-3)^2)/(a^2*(r-1)^2)) :
+    W a l e (1/r) = 0 ∧ pull a l e (1/r) = 0 := by
+  have hP : r^2+a^2-a*l = 2*r*delta a r/(r-1) := by
+    rw [hl]
+    unfold delta
+    crunch
+  have hK : e+(l-a)^2 = 4*r^2*delta a r/(r-1)^2 := by
+    rw [hl, he]
+    unfold delta
+    crunch
+  constructor
+  · rw [potential_in_r h0, hP, hK]
+    crunch
+  · rw [pull_in_r h0, hP, hK]
+    crunch
+
+/-! ## Agreement with the non-spinning model
+
+Schwarzschild.lean measures length in Schwarzschild radii, twice the unit used
+here, and time by the orbital angle, which advances at the rate √K. -/
+
+theorem spinless_energy {l e u w : ℝ} (hK : 0 < e+l^2) (h : w^2 = W 0 l e u) :
+    Hole.energy (2*u) (2*w/√(e+l^2)) = 1/(√(e+l^2)/2)^2 := by
+  have hs := Real.sq_sqrt hK.le
+  have hK' := hK.ne'
+  unfold Hole.energy Hole.V
+  simp only [div_pow, mul_pow, hs, h]
+  unfold W
+  crunch
+
+theorem spinless_accel {l e u : ℝ} (hK : e+l^2 ≠ 0) :
+    2*pull 0 l e u/(e+l^2) = Hole.accel (2*u) := by
+  unfold pull bend Hole.accel
+  crunch
+
+theorem spinless_critical {l e : ℝ} (hK : 0 < e+l^2) :
+    margin 0 l e = 1-(e+l^2)/27 ∧
+    (0 < margin 0 l e ↔ √(e+l^2)/2 < Hole.critical) := by
+  have hd : disc 0 l e = (3*(e+l^2))^2 := by unfold disc; ring
+  have hf : fold 0 l e = 1/3 := by
+    unfold fold
+    rw [hd, max_eq_right (sq_nonneg _), Real.sqrt_sq (by linarith)]
+    rw [div_eq_iff (by
+      rw [show 3*(e+(l-0)^2)+3*(e+l^2) = 6*(e+l^2) by ring]
+      exact mul_ne_zero (by norm_num) hK.ne')]
+    ring
+  have hm : margin 0 l e = 1-(e+l^2)/27 := by
+    unfold margin
+    rw [hf]
+    ring
+  refine ⟨hm, ?_⟩
+  have hs := Real.sq_sqrt hK.le
+  have hn := Real.sqrt_nonneg (e+l^2)
+  have hc := Hole.photon_sphere.2.2.2
+  have hc0 : 0 < Hole.critical := by unfold Hole.critical; positivity
+  rw [hm]
+  constructor
+  · intro h
+    by_contra! hn'
+    nlinarith [mul_self_le_mul_self hc0.le hn']
+  · intro h
+    nlinarith [mul_self_lt_mul_self (div_nonneg hn (by norm_num : (0:ℝ) ≤ 2)) h]
+
+/-! ## The gas -/
+
+/-- Photon energy measured by gas with four-velocity `(ut, up, ur)`. The ray
+has the constants above and the forward radial rate `r'`. -/
+theorem gas_frequency {a r s l T F r' ut up ur : ℝ} (hS : sigma a r s ≠ 0)
+    (he : -(gtt a r s*T + gtp a r s*F) = sigma a r s)
+    (hl : gtp a r s*T + gpp a r s*F = sigma a r s*l) :
+    -(gtt a r s*(T*ut) + gtp a r s*(T*up+F*ut) + gpp a r s*(F*up)
+      + sigma a r s/delta a r*(r'*ur))/sigma a r s = ut - l*up - r'/delta a r*ur := by
+  rw [div_eq_iff hS]
+  linear_combination ut*he - up*hl
+
+/-- The metric on the equator. -/
+theorem equatorial_metric {a r : ℝ} (h0 : r ≠ 0) :
+    gtt a r 1 = -(1-2/r) ∧ gtp a r 1 = -(2*a/r) ∧ gpp a r 1 = r^2+a^2+2*a^2/r := by
+  have hs : sigma a r 1 = r^2 := by unfold sigma; ring
+  unfold gtt gtp gpp
+  rw [hs]
+  refine ⟨?_, ?_, ?_⟩ <;> crunch
+
+/-- For orbits, `x = √r`. Squared normalization of the circular orbit. -/
+def norm2 (a x : ℝ) : ℝ := 1-3/x^2+2*a/x^3
+def orbitRate (a x : ℝ) : ℝ := 1/(x^3+a)
+def orbitClock (a x : ℝ) : ℝ := (1+a/x^3)/√(norm2 a x)
+def orbitEnergy (a x : ℝ) : ℝ := (1-2/x^2+a/x^3)/√(norm2 a x)
+def orbitMomentum (a x : ℝ) : ℝ := x*(1-2*a/x^3+a^2/x^4)/√(norm2 a x)
+
+/-- Four-velocity, energy and angular momentum of the circular orbit. -/
+theorem circular_orbit {a x : ℝ} (hx : x ≠ 0) (hw : x^3+a ≠ 0) (hn : 0 < norm2 a x) :
+    gtt a (x^2) 1*orbitClock a x^2
+      + 2*gtp a (x^2) 1*orbitClock a x*(orbitClock a x*orbitRate a x)
+      + gpp a (x^2) 1*(orbitClock a x*orbitRate a x)^2 = -1 ∧
+    -(gtt a (x^2) 1*orbitClock a x + gtp a (x^2) 1*(orbitClock a x*orbitRate a x))
+      = orbitEnergy a x ∧
+    gtp a (x^2) 1*orbitClock a x + gpp a (x^2) 1*(orbitClock a x*orbitRate a x)
+      = orbitMomentum a x := by
+  obtain ⟨h1, h2, h3⟩ := equatorial_metric (a := a) (pow_ne_zero 2 hx)
+  have hs := Real.sq_sqrt hn.le
+  have hs0 := (Real.sqrt_pos.mpr hn).ne'
+  rw [h1, h2, h3]
+  unfold orbitClock orbitRate orbitEnergy orbitMomentum
+  generalize √(norm2 a x) = n at *
+  refine ⟨?_, ?_, ?_⟩
+  · have key : -(1-2/x^2)*(1+a/x^3)^2 + 2*(-(2*a/x^2))*(1+a/x^3)*((1+a/x^3)*(1/(x^3+a)))
+        + ((x^2)^2+a^2+2*a^2/x^2)*((1+a/x^3)*(1/(x^3+a)))^2 = -norm2 a x := by
+      unfold norm2
+      crunch
+    trans (-(1-2/x^2)*(1+a/x^3)^2 + 2*(-(2*a/x^2))*(1+a/x^3)*((1+a/x^3)*(1/(x^3+a)))
+        + ((x^2)^2+a^2+2*a^2/x^2)*((1+a/x^3)*(1/(x^3+a)))^2)/n^2
+    · ring
+    · rw [key, hs, neg_div, div_self hn.ne']
+  · crunch
+  · crunch
+
+/-- The circular orbit is a geodesic: the radial gradient of the metric along
+its velocity vanishes. -/
+theorem circular_geodesic {a x : ℝ} (hx : x ≠ 0) (hw : x^3+a ≠ 0) :
+    HasDerivAt (fun r => -(1-2/r) + 2*orbitRate a x*(-(2*a/r))
+      + orbitRate a x^2*(r^2+a^2+2*a^2/r)) 0 (x^2) := by
+  have h0 : x^2 ≠ 0 := pow_ne_zero 2 hx
+  have dx := hasDerivAt_id' (x^2)
+  have d1 := (hasDerivAt_const (x^2) (2:ℝ)).div dx h0
+  have d2 := (hasDerivAt_const (x^2) (2*a)).div dx h0
+  have d3 := (hasDerivAt_const (x^2) (2*a^2)).div dx h0
+  have h := (((d1.const_sub 1).neg).add (d2.neg.const_mul (2*orbitRate a x))).add
+    ((((dx.pow 2).add_const (a^2)).add d3).const_mul (orbitRate a x^2))
+  exact h.congr_deriv (by unfold orbitRate; crunch)
+
+/-- Radial potential of a massive particle on the equator, `(r² dr/dτ)²`. -/
+def fall (a E L r : ℝ) : ℝ :=
+  (E*(r^2+a^2)-a*L)^2 - delta a r*(r^2+(L-a*E)^2)
+def fallSlope (a E L r : ℝ) : ℝ :=
+  4*r*E*(E*(r^2+a^2)-a*L) - (2*r-2)*(r^2+(L-a*E)^2) - 2*r*delta a r
+def fallCurve (a E L r : ℝ) : ℝ :=
+  8*E^2*r^2 + 4*E*(E*(r^2+a^2)-a*L) - 2*(r^2+(L-a*E)^2) - 4*r*(2*r-2) - 2*delta a r
+
+theorem fall_slope (a E L r : ℝ) : HasDerivAt (fall a E L) (fallSlope a E L r) r := by
+  have dx := hasDerivAt_id' r
+  have h := (((((dx.pow 2).add_const (a^2)).const_mul E).sub_const (a*L)).pow 2).sub
+    ((delta_slope a r).mul ((dx.pow 2).add_const ((L-a*E)^2)))
+  exact h.congr_deriv (by unfold fallSlope; crunch)
+
+theorem fall_curve (a E L r : ℝ) :
+    HasDerivAt (fallSlope a E L) (fallCurve a E L r) r := by
+  have dx := hasDerivAt_id' r
+  have h := (((dx.const_mul 4).mul_const E).mul
+    ((((dx.pow 2).add_const (a^2)).const_mul E).sub_const (a*L))).sub
+    (((dx.const_mul 2).sub_const 2).mul ((dx.pow 2).add_const ((L-a*E)^2))) |>.sub
+    ((dx.const_mul 2).mul (delta_slope a r))
+  exact h.congr_deriv (by unfold fallCurve; crunch)
+
+/-- Zero at the innermost stable orbit, positive where orbits are stable. -/
+def marginal (a x : ℝ) : ℝ := x^4-6*x^2+8*a*x-3*a^2
+
+/-- A circular orbit is an extremum of the potential. Its stability is decided
+by the sign of `marginal`. -/
+theorem stability {a x : ℝ} (hx : x ≠ 0) (hn : 0 < norm2 a x) :
+    fall a (orbitEnergy a x) (orbitMomentum a x) (x^2) = 0 ∧
+    fallSlope a (orbitEnergy a x) (orbitMomentum a x) (x^2) = 0 ∧
+    fallCurve a (orbitEnergy a x) (orbitMomentum a x) (x^2) =
+      -(2*marginal a x/(x^2*norm2 a x)) := by
+  have hs := Real.sq_sqrt hn.le
+  have hs0 := (Real.sqrt_pos.mpr hn).ne'
+  unfold orbitEnergy orbitMomentum
+  generalize √(norm2 a x) = n at *
+  have e1 : fall a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) (x^2) =
+      (((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a (x^2)*
+      ((x^2)^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2))/n^2 := by
+    generalize 1-2/x^2+a/x^3 = E
+    generalize x*(1-2*a/x^3+a^2/x^4) = L
+    unfold fall
+    crunch
+  have e2 : fallSlope a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) (x^2) =
+      (4*x^2*(1-2/x^2+a/x^3)*((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))
+      - (2*x^2-2)*((x^2)^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2)
+      - 2*x^2*delta a (x^2)*n^2)/n^2 := by
+    generalize 1-2/x^2+a/x^3 = E
+    generalize x*(1-2*a/x^3+a^2/x^4) = L
+    unfold fallSlope
+    crunch
+  have e3 : fallCurve a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) (x^2) =
+      (8*(1-2/x^2+a/x^3)^2*(x^2)^2
+      + 4*(1-2/x^2+a/x^3)*((1-2/x^2+a/x^3)*((x^2)^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))
+      - 2*((x^2)^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2)
+      - 4*x^2*(2*x^2-2)*n^2 - 2*delta a (x^2)*n^2)/n^2 := by
+    generalize 1-2/x^2+a/x^3 = E
+    generalize x*(1-2*a/x^3+a^2/x^4) = L
+    unfold fallCurve
+    crunch
+  rw [e1, e2, e3, hs]
+  refine ⟨?_, ?_, ?_⟩
+  · rw [div_eq_zero_iff]
+    left
+    unfold norm2 delta
+    crunch
+  · rw [div_eq_zero_iff]
+    left
+    unfold norm2 delta
+    crunch
+  · rw [div_eq_iff hn.ne']
+    trans -(2*marginal a x/x^2)
+    · unfold norm2 delta marginal
+      crunch
+    · generalize norm2 a x = N at *
+      have := hn.ne'
+      crunch
+
+def cbrt (y : ℝ) : ℝ := y^((1:ℝ)/3)
+def isco1 (a : ℝ) : ℝ := 1+cbrt (1-a^2)*(cbrt (1+a)+cbrt (1-a))
+def isco2 (a : ℝ) : ℝ := √(3*a^2+isco1 a^2)
+/-- The closed form of Bardeen, Press and Teukolsky used by `isco`. -/
+def iscoRadius (a : ℝ) : ℝ := 3+isco2 a
+  - (if a < 0 then -1 else 1)*√((3-isco1 a)*(3+isco1 a+2*isco2 a))
+
+theorem cbrt_cube {y : ℝ} (h : 0 ≤ y) : cbrt y^3 = y := by
+  unfold cbrt
+  calc (y^((1:ℝ)/3))^3 = (y^((1:ℝ)/3))^((3:ℕ):ℝ) := (Real.rpow_natCast _ 3).symm
+    _ = y^((1:ℝ)/3*((3:ℕ):ℝ)) := (Real.rpow_mul h _ _).symm
+    _ = y^(1:ℝ) := by congr 1; norm_num
+    _ = y := Real.rpow_one y
+
+/-- The closed form satisfies the marginal stability condition. -/
+theorem isco_formula {a : ℝ} (h1 : -1 ≤ a) (h2 : a ≤ 1) :
+    0 ≤ iscoRadius a ∧ marginal a (√(iscoRadius a)) = 0 := by
+  have ha : 0 ≤ 1-a^2 := by nlinarith
+  have hp1 : 1 ≤ isco1 a := by
+    unfold isco1 cbrt
+    have : 0 ≤ (1-a^2)^((1:ℝ)/3)*((1+a)^((1:ℝ)/3)+(1-a)^((1:ℝ)/3)) :=
+      mul_nonneg (Real.rpow_nonneg ha _) (add_nonneg (Real.rpow_nonneg (by linarith) _)
+        (Real.rpow_nonneg (by linarith) _))
+    linarith
+  have hcub : (isco1 a-1)^3 = (1-a^2)*(3*isco1 a-1) := by
+    have k1 := cbrt_cube ha
+    have k2 := cbrt_cube (show 0 ≤ 1+a by linarith)
+    have k3 := cbrt_cube (show 0 ≤ 1-a by linarith)
+    have k4 : cbrt (1+a)*cbrt (1-a) = cbrt (1-a^2) := by
+      unfold cbrt
+      rw [← Real.mul_rpow (by linarith) (by linarith)]
+      congr 1
+      ring
+    have hp : isco1 a = 1+cbrt (1-a^2)*(cbrt (1+a)+cbrt (1-a)) := rfl
+    generalize isco1 a = p at *
+    generalize cbrt (1-a^2) = A at *
+    generalize cbrt (1+a) = B at *
+    generalize cbrt (1-a) = C at *
+    rw [hp]
+    linear_combination (B^3+C^3+3*A*(B+C))*k1 + (1-a^2)*(k2+k3) + 3*A^3*(B+C)*k4
+  have hp3 : isco1 a ≤ 3 := by
+    by_contra! h
+    have ha' : 1-a^2 ≤ 1 := by nlinarith [sq_nonneg a]
+    nlinarith [mul_le_mul_of_nonneg_right ha' (show 0 ≤ 3*isco1 a-1 by linarith),
+      mul_pos (sub_pos.mpr h) (mul_pos (show 0 < isco1 a by linarith)
+        (show 0 < isco1 a by linarith))]
+  have hq := Real.sq_sqrt (show 0 ≤ 3*a^2+isco1 a^2 by positivity)
+  have hq0 : 0 ≤ isco2 a := Real.sqrt_nonneg _
+  have hqp : isco1 a ≤ isco2 a := by
+    apply (Real.le_sqrt' (by linarith)).mpr
+    nlinarith [sq_nonneg a]
+  change isco2 a^2 = 3*a^2+isco1 a^2 at hq
+  have hrad : 0 ≤ (3-isco1 a)*(3+isco1 a+2*isco2 a) :=
+    mul_nonneg (by linarith) (by linarith)
+  have hs := Real.sq_sqrt hrad
+  have hs0 := Real.sqrt_nonneg ((3-isco1 a)*(3+isco1 a+2*isco2 a))
+  have hr : iscoRadius a = 3+isco2 a
+    - (if a < 0 then -1 else 1)*√((3-isco1 a)*(3+isco1 a+2*isco2 a)) := rfl
+  generalize √((3-isco1 a)*(3+isco1 a+2*isco2 a)) = s at *
+  generalize isco2 a = q at *
+  generalize isco1 a = p at *
+  generalize iscoRadius a = r at *
+  have key : q^2*(3-p) = 8*a^2 := by linear_combination (3-p)*hq - hcub
+  have hsp : 3-p ≤ s := by
+    by_contra! h
+    nlinarith [mul_pos (sub_pos.mpr h) (show 0 < 3-p+s by linarith),
+      mul_nonneg (sub_nonneg.mpr hp3) (show 0 ≤ p+q by linarith)]
+  have hsq : s ≤ 3+q := by
+    by_contra! h
+    nlinarith [mul_pos (sub_pos.mpr h) (show 0 < s+(3+q) by linarith), sq_nonneg (p+q)]
+  have hr0 : 0 ≤ r := by
+    rw [hr]
+    split_ifs <;> linarith
+  refine ⟨hr0, ?_⟩
+  have hx := Real.sq_sqrt hr0
+  have hx0 := Real.sqrt_nonneg r
+  generalize √r = x at *
+  unfold marginal
+  split_ifs at hr with hneg
+  · have h3 : r^2-6*r-3*a^2 = 2*q*(3-p+s) := by
+      rw [hr]
+      linear_combination hq + hs
+    have h4 : (2*q*(3-p+s))^2 = (-(8*a*x))^2 := by
+      linear_combination 4*q^2*hs + 8*(3+q+s)*key
+        - 64*a^2*hx - 64*a^2*hr
+    have h5 : 2*q*(3-p+s) = -(8*a*x) := by
+      rcases eq_or_eq_neg_of_sq_eq_sq _ _ h4 with h | h
+      · exact h
+      · have n1 : 0 ≤ 2*q*(3-p+s) := by
+          apply mul_nonneg (by linarith) (by linarith)
+        have n2 : 0 ≤ -(8*a*x) := by
+          have := mul_nonneg (neg_pos.mpr hneg).le hx0
+          linarith
+        linarith
+    linear_combination (x^2+r-6)*hx + h3 + h5
+  · have h3 : r^2-6*r-3*a^2 = -(2*q*(s-(3-p))) := by
+      rw [hr]
+      linear_combination hq + hs
+    have h4 : (2*q*(s-(3-p)))^2 = (8*a*x)^2 := by
+      linear_combination 4*q^2*hs + 8*(3+q-s)*key - 64*a^2*hx - 64*a^2*hr
+    have h5 : 2*q*(s-(3-p)) = 8*a*x := by
+      rcases eq_or_eq_neg_of_sq_eq_sq _ _ h4 with h | h
+      · exact h
+      · have n1 : 0 ≤ 2*q*(s-(3-p)) := by
+          apply mul_nonneg (by linarith) (by linarith)
+        have n2 : 0 ≤ 8*a*x := by
+          have := mul_nonneg (not_lt.mp hneg) hx0
+          linarith
+        linarith
+    linear_combination (x^2+r-6)*hx + h3 - h5
+
+/-- Gas that leaves the innermost stable orbit with its energy and angular
+momentum falls at the closed-form speed used by `flow`. -/
+theorem plunge {a x r : ℝ} (hx : x ≠ 0) (hn : 0 < norm2 a x) (hm : marginal a x = 0)
+    (hr : 0 < r) (hi : r ≤ x^2) :
+    (-(√(2/(3*x^2))*(x^2/r-1)^((3:ℝ)/2)))^2*r^4 =
+      fall a (orbitEnergy a x) (orbitMomentum a x) r := by
+  have hy : 0 ≤ x^2/r-1 := by
+    rw [sub_nonneg, le_div_iff₀ hr]
+    linarith
+  have h32 : ((x^2/r-1)^((3:ℝ)/2))^2 = (x^2/r-1)^3 := by
+    generalize x^2/r-1 = y at hy
+    calc (y^((3:ℝ)/2))^2 = (y^((3:ℝ)/2))^((2:ℕ):ℝ) := (Real.rpow_natCast _ 2).symm
+      _ = y^((3:ℝ)/2*((2:ℕ):ℝ)) := (Real.rpow_mul hy _ _).symm
+      _ = y^((3:ℕ):ℝ) := by congr 1; norm_num
+      _ = y^3 := Real.rpow_natCast y 3
+  have hs := Real.sq_sqrt hn.le
+  have hs0 := (Real.sqrt_pos.mpr hn).ne'
+  have hr' := hr.ne'
+  have hleft : (-(√(2/(3*x^2))*(x^2/r-1)^((3:ℝ)/2)))^2*r^4 =
+      2/(3*x^2)*(r*(x^2-r)^3) := by
+    rw [neg_sq, mul_pow, h32, Real.sq_sqrt (by positivity)]
+    crunch
+  rw [hleft]
+  unfold orbitEnergy orbitMomentum
+  generalize √(norm2 a x) = n at *
+  have e1 : fall a ((1-2/x^2+a/x^3)/n) (x*(1-2*a/x^3+a^2/x^4)/n) r =
+      (((1-2/x^2+a/x^3)*(r^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a r*
+      (r^2*n^2+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2))/n^2 := by
+    generalize 1-2/x^2+a/x^3 = E
+    generalize x*(1-2*a/x^3+a^2/x^4) = L
+    unfold fall
+    crunch
+  have key : ((1-2/x^2+a/x^3)*(r^2+a^2)-a*(x*(1-2*a/x^3+a^2/x^4)))^2 - delta a r*
+      (r^2*norm2 a x+(x*(1-2*a/x^3+a^2/x^4)-a*(1-2/x^2+a/x^3))^2) =
+      2/(3*x^2)*(r*(x^2-r)^3)*norm2 a x
+        - r*(r-x^2)^2*(r+2*x^2)*marginal a x/(3*x^6) := by
+    unfold norm2 delta marginal
+    crunch
+  rw [e1, hs, key, hm, mul_zero, zero_div, sub_zero, mul_div_assoc, div_self hn.ne', mul_one]
+
+/-- The velocity `flow` assigns to falling gas has the given constants and
+unit length. -/
+theorem plunge_norm {a E L r ur : ℝ} (h0 : r ≠ 0) (hD : delta a r ≠ 0)
+    (h : ur^2*r^4 = fall a E L r) :
+    let ut := ((r^2+a^2+2*a^2/r)*E-2*a*L/r)/delta a r
+    let up := (2*a*E/r+(1-2/r)*L)/delta a r
+    -(gtt a r 1*ut + gtp a r 1*up) = E ∧ gtp a r 1*ut + gpp a r 1*up = L ∧
+    gtt a r 1*ut^2 + 2*gtp a r 1*ut*up + gpp a r 1*up^2 + r^2/delta a r*ur^2 = -1 := by
+  intro ut up
+  obtain ⟨h1, h2, h3⟩ := equatorial_metric (a := a) h0
+  have k1 : -(gtt a r 1*ut + gtp a r 1*up) = E := by
+    rw [h1, h2]
+    simp only [ut, up]
+    simp only [delta] at hD ⊢
+    crunch
+  have k2 : gtp a r 1*ut + gpp a r 1*up = L := by
+    rw [h2, h3]
+    simp only [ut, up]
+    simp only [delta] at hD ⊢
+    crunch
+  refine ⟨k1, k2, ?_⟩
+  have hu : ur^2 = fall a E L r/r^4 := by
+    rw [eq_div_iff (pow_ne_zero 4 h0), h]
+  have k3 : -(E*ut) + L*up + r^2/delta a r*ur^2 = -1 := by
+    rw [hu]
+    simp only [ut, up]
+    simp only [fall, delta] at hD ⊢
+    crunch
+  linear_combination k3 - ut*k1 + up*k2
+
+/-! ## The heating of the disk -/
+
+/-- The three numbers in `flux` are the roots of `x³ - 3x + 2a`. -/
+theorem flux_roots {a : ℝ} (h1 : -1 ≤ a) (h2 : a ≤ 1) :
+    let t := Real.arccos a/3
+    let p := 2*Real.cos (t-Real.pi/3)
+    let q := 2*Real.cos (t+Real.pi/3)
+    let s := -2*Real.cos t
+    p+q+s = 0 ∧ p*q+q*s+s*p = -3 ∧ p*q*s = -2*a := by
+  intro t p q s
+  have h3 : (√3:ℝ)^2 = 3 := Real.sq_sqrt (by norm_num)
+  have hc : Real.cos (3*t) = a := by
+    have : 3*t = Real.arccos a := by simp only [t]; ring
+    rw [this, Real.cos_arccos h1 h2]
+  rw [Real.cos_three_mul] at hc
+  have hsc := Real.sin_sq_add_cos_sq t
+  have hp : p = Real.cos t+√3*Real.sin t := by
+    simp only [p]
+    rw [Real.cos_sub, Real.cos_pi_div_three, Real.sin_pi_div_three]
+    ring
+  have hq : q = Real.cos t-√3*Real.sin t := by
+    simp only [q]
+    rw [Real.cos_add, Real.cos_pi_div_three, Real.sin_pi_div_three]
+    ring
+  have hs : s = -2*Real.cos t := rfl
+  rw [hp, hq, hs]
+  refine ⟨by ring, ?_, ?_⟩
+  · linear_combination (-Real.sin t^2)*h3 - 3*hsc
+  · linear_combination (2*Real.cos t*Real.sin t^2)*h3 + 6*Real.cos t*hsc - 2*hc
+
+/-- The logarithm weights of Page and Thorne simplify to `(p-a)/2`. -/
+theorem flux_weight {a p q s : ℝ} (h1 : p+q+s = 0) (h2 : p*q+q*s+s*p = -3)
+    (h3 : p*q*s = -2*a) (hp : p ≠ 0) (hq : p-q ≠ 0) (hs : p-s ≠ 0) :
+    3*(p-a)^2/(p*(p-q)*(p-s)) = (p-a)/2 := by
+  rw [div_eq_div_iff (mul_ne_zero (mul_ne_zero hp hq) hs) two_ne_zero]
+  have : p*(p-q)*(p-s) = 6*(p-a) := by
+    linear_combination p^2*h1 - 2*p*h2 + 3*h3
+  rw [this]
+  ring
+
+/-- The bracket of Page and Thorne's equation 15n is an antiderivative whose
+integrand changes sign exactly at the innermost stable orbit. -/
+theorem flux_derivative {a p q s x x0 : ℝ} (h1 : p+q+s = 0)
+    (h2 : p*q+q*s+s*p = -3) (h3 : p*q*s = -2*a)
+    (hp : p ≠ 0) (hq : q ≠ 0) (hs : s ≠ 0)
+    (hpq : p-q ≠ 0) (hqs : q-s ≠ 0) (hsp : s-p ≠ 0)
+    (hx : x ≠ 0) (hx0 : x0 ≠ 0) (xp : x-p ≠ 0) (xq : x-q ≠ 0) (xs : x-s ≠ 0)
+    (zp : x0-p ≠ 0) (zq : x0-q ≠ 0) (zs : x0-s ≠ 0) :
+    HasDerivAt (fun y => y-x0-3/2*a*Real.log (y/x0)
+      - 3*(p-a)^2/(p*(p-q)*(p-s))*Real.log ((y-p)/(x0-p))
+      - 3*(q-a)^2/(q*(q-s)*(q-p))*Real.log ((y-q)/(x0-q))
+      - 3*(s-a)^2/(s*(s-p)*(s-q))*Real.log ((y-s)/(x0-s)))
+      (marginal a x/(x*(x^3-3*x+2*a))) x := by
+  have hps : p-s ≠ 0 := by rw [← neg_sub]; exact neg_ne_zero.mpr hsp
+  have hqp : q-p ≠ 0 := by rw [← neg_sub]; exact neg_ne_zero.mpr hpq
+  have hsq : s-q ≠ 0 := by rw [← neg_sub]; exact neg_ne_zero.mpr hqs
+  rw [flux_weight h1 h2 h3 hp hpq hps,
+    flux_weight (a := a) (by linarith) (by linarith) (by linarith) hq hqs hqp,
+    flux_weight (a := a) (by linarith) (by linarith) (by linarith) hs hsp hsq]
+  have dx := hasDerivAt_id' x
+  have dl : ∀ c, x-c ≠ 0 → x0-c ≠ 0 →
+      HasDerivAt (fun y => Real.log ((y-c)/(x0-c))) (1/(x-c)) x := by
+    intro c h h0
+    exact (((dx.sub_const c).div_const (x0-c)).log (div_ne_zero h h0)).congr_deriv (by crunch)
+  have d0 : HasDerivAt (fun y => Real.log (y/x0)) (1/x) x :=
+    ((dx.div_const x0).log (div_ne_zero hx hx0)).congr_deriv (by crunch)
+  have h := (((((dx.sub_const x0).sub (d0.const_mul (3/2*a))).sub
+    ((dl p xp zp).const_mul ((p-a)/2))).sub ((dl q xq zq).const_mul ((q-a)/2))).sub
+    ((dl s xs zs).const_mul ((s-a)/2)))
+  refine h.congr_deriv ?_
+  have hC : (x-p)*(x-q)*(x-s) = x^3-3*x+2*a := by
+    linear_combination (-x^2)*h1 + x*h2 - h3
+  have hC0 : x^3-3*x+2*a ≠ 0 := by
+    rw [← hC]
+    exact mul_ne_zero (mul_ne_zero xp xq) xs
+  have hsum : 1/(x-p)+1/(x-q)+1/(x-s) = (3*x^2-3)/(x^3-3*x+2*a) := by
+    rw [eq_div_iff hC0, ← hC]
+    have : (1/(x-p)+1/(x-q)+1/(x-s))*((x-p)*(x-q)*(x-s)) =
+        (x-q)*(x-s)+(x-p)*(x-s)+(x-p)*(x-q) := by crunch
+    rw [this]
+    linear_combination (-2*x)*h1 + h2
+  have hw : ∀ c, x-c ≠ 0 → (c-a)/2*(1/(x-c)) = (x-a)/2*(1/(x-c))-1/2 := by
+    intro c h
+    crunch
+  rw [hw p xp, hw q xq, hw s xs]
+  trans 5/2 - 3/2*a*(1/x) - (x-a)/2*(1/(x-p)+1/(x-q)+1/(x-s))
+  · ring
+  · rw [hsum]
+    unfold marginal
+    crunch
+
+/-- Page and Thorne's integrand `(E - ΩL) dL`, computed from the orbit, is the
+derivative found above. -/
+theorem flux_integrand {a x : ℝ} (hx : x ≠ 0) (hw : x^3+a ≠ 0) (hn : 0 < norm2 a x) :
+    ∃ L', HasDerivAt (orbitMomentum a) L' x ∧
+      (orbitEnergy a x-orbitRate a x*orbitMomentum a x)*L' =
+        marginal a x/(x*(x^3-3*x+2*a)) := by
+  have dx := hasDerivAt_id' x
+  have h3 : x^3 ≠ 0 := pow_ne_zero 3 hx
+  have dn : HasDerivAt (norm2 a) (6/x^3-6*a/x^4) x := by
+    have h := (((hasDerivAt_const x (3:ℝ)).div (dx.pow 2) (pow_ne_zero 2 hx)).const_sub 1).add
+      ((hasDerivAt_const x (2*a)).div (dx.pow 3) h3)
+    exact h.congr_deriv (by crunch)
+  have dN : HasDerivAt (fun x => x*(1-2*a/x^3+a^2/x^4)) (1+4*a/x^3-3*a^2/x^4) x := by
+    have h := dx.mul ((((hasDerivAt_const x (2*a)).div (dx.pow 3) h3).const_sub 1).add
+      ((hasDerivAt_const x (a^2)).div (dx.pow 4) (pow_ne_zero 4 hx)))
+    exact h.congr_deriv (by crunch)
+  have hs := Real.sq_sqrt hn.le
+  have hs0 := (Real.sqrt_pos.mpr hn).ne'
+  have hC : x^3-3*x+2*a = norm2 a x*x^3 := by
+    unfold norm2
+    crunch
+  refine ⟨_, dN.div (dn.sqrt hn.ne') hs0, ?_⟩
+  have hE : orbitEnergy a x-orbitRate a x*orbitMomentum a x =
+      √(norm2 a x)*x^3/(x^3+a) := by
+    have k : (1-2/x^2+a/x^3)-1/(x^3+a)*(x*(1-2*a/x^3+a^2/x^4)) =
+        norm2 a x*x^3/(x^3+a) := by
+      unfold norm2
+      crunch
+    unfold orbitEnergy orbitRate orbitMomentum
+    trans ((1-2/x^2+a/x^3)-1/(x^3+a)*(x*(1-2*a/x^3+a^2/x^4)))/√(norm2 a x)
+    · ring
+    · rw [k]
+      generalize √(norm2 a x) = n at *
+      rw [← hs]
+      crunch
+  have hM : marginal a x = ((1+4*a/x^3-3*a^2/x^4)*norm2 a x
+      - x*(1-2*a/x^3+a^2/x^4)*(6/x^3-6*a/x^4)/2)*x^7/(x^3+a) := by
+    unfold marginal norm2
+    crunch
+  rw [hE, hC, hM]
+  generalize √(norm2 a x) = n at *
+  rw [← hs]
+  generalize 1+4*a/x^3-3*a^2/x^4 = N'
+  generalize x*(1-2*a/x^3+a^2/x^4) = N
+  generalize 6/x^3-6*a/x^4 = D'
+  crunch
+
+/-- The factor `-Ω'/(E - ΩL)²` in front of the integral. -/
+theorem flux_factor {a x : ℝ} (hx : 0 < x) (hw : x^3+a ≠ 0) (hn : 0 < norm2 a x) :
+    3/2*x/(x^3+a)^2/(orbitEnergy a x-orbitRate a x*orbitMomentum a x)^2 =
+      3/2/(x^2*(x^3-3*x+2*a)) := by
+  have hx' := hx.ne'
+  have hs := Real.sq_sqrt hn.le
+  have hs0 := (Real.sqrt_pos.mpr hn).ne'
+  have hn' := hn.ne'
+  have hC : x^3-3*x+2*a = norm2 a x*x^3 := by
+    unfold norm2
+    crunch
+  have k : (1-2/x^2+a/x^3)-1/(x^3+a)*(x*(1-2*a/x^3+a^2/x^4)) =
+      norm2 a x*x^3/(x^3+a) := by
+    unfold norm2
+    crunch
+  have hE : (orbitEnergy a x-orbitRate a x*orbitMomentum a x)^2 =
+      norm2 a x*x^6/(x^3+a)^2 := by
+    unfold orbitEnergy orbitRate orbitMomentum
+    trans ((1-2/x^2+a/x^3)-1/(x^3+a)*(x*(1-2*a/x^3+a^2/x^4)))^2/√(norm2 a x)^2
+    · ring
+    · rw [k, hs]
+      generalize norm2 a x = N at *
+      crunch
+  rw [hE, hC]
+  generalize norm2 a x = N at *
+  crunch
+
+end
+end Hole.Kerr

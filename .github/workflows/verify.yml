@@ -40,9 +40,9 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/lean" --version
       - name: Fetch the locked Mathlib dependencies
-        run: lake exe cache get $(awk '/^import Mathlib\./ {print $2}' Schwarzschild.lean)
-      - name: Compile the model
-        run: lake build Schwarzschild
+        run: lake exe cache get $(awk '/^import Mathlib\./ {print $2}' Schwarzschild.lean Kerr.lean | sort -u)
+      - name: Compile the models
+        run: lake build Schwarzschild Kerr
       - name: Check the dependencies of every theorem
         run: |
           lake env lean Audit.lean | tee "$RUNNER_TEMP/axioms.log"
